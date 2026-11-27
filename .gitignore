@@ -27,3 +27,6 @@ out/
 
 # 真实回执（含个人信息，禁止提交）
 pdf/
+
+# 构建出来的 exe（119MB，不进仓库；通过 GitHub Release 或 Actions 产物分发）
+release/

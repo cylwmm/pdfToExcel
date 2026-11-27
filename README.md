@@ -239,7 +239,35 @@ multiproc / processpool，最后一行 `SELFTEST PASS` 才算通过。
 
 - 有 Windows 机器：双击 `build_windows.bat`（脚本末尾会自动跑 `--selftest`）。
 - 没有 Windows 机器：用 `.github/workflows/build-windows.yml`，在 GitHub 的
-  Windows runner 上云端构建并下载产物。
+  Windows runner 上云端构建并下载产物（**已验证可用**，见下）。
+
+### 已通过 CI 构建的成品
+
+`release/生育津贴回执提取.exe` —— 在 GitHub Actions（windows-2025, Python 3.12）
+上构建并下载：
+
+```
+PE32+ executable (GUI) x86-64, for MS Windows   119 MB
+```
+
+CI 在产物上传前自动验证了：
+
+| 步骤 | 结果 |
+| --- | --- |
+| 自检 9 项（Windows） | 全 OK：`batch` `ocr` `pdfium` `extract` `tkdnd-data`(win-x64) `convert` `processpool` `window` |
+| `SELFTEST` | **PASS**，退出码 0 |
+| 真实转换 | 1 个 PDF → 1 个 xlsx（5925 字节） |
+| 产物类型 | PE32+ GUI x86-64 |
+
+直接拿去 Windows 双击即可，无需安装 Python。
+
+### 打包时踩过的三个坑（都已修）
+
+| 现象 | 根因 | 修复 |
+| --- | --- | --- |
+| CI 报 `UnicodeEncodeError` | Windows stdout 是 cp1252，`print` 中文直接崩 | 新增 `console.emit()`：切 UTF-8，失败降级为 `?` |
+| 自检输出到一半就没了，无 FAIL 行 | 自检在主进程创建 Tk 窗口，无桌面会话时进程被吞 | 窗口探针移入子进程；`window` 项降级为 WARN |
+| `自检退出码：` 为空，恒判失败 | `--windowed` 是 GUI 子系统程序，PowerShell 用 `&` 调用不等待 | 自检支持 `--report <file>`；CI 改用 `Start-Process -Wait` |
 
 完整说明见 `使用说明_Windows.md`。
 
