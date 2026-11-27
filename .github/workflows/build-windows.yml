@@ -1,0 +1,89 @@
+name: build-windows
+
+# 在 GitHub 的 Windows 机器上打包出真正的 .exe，产物可在 Actions 页面下载。
+# 用法：
+#   1. 把本项目推到 GitHub（public 或 private 都行）
+#   2. 打开仓库的 Actions 标签页 → 选 build-windows → Run workflow
+#   3. 跑完后在该次运行页面底部下载 artifact：生育津贴回执提取-windows.zip
+# 也可以在推送 tag 时自动构建并挂到 Release 上。
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 安装 Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: 安装依赖
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pyinstaller
+
+      - name: 打包（单文件 exe）
+        shell: pwsh
+        run: |
+          pyinstaller --noconfirm --clean --onefile --windowed `
+            --name "生育津贴回执提取" `
+            --collect-all rapidocr_onnxruntime `
+            --collect-all onnxruntime `
+            --collect-all pypdfium2 `
+            --collect-all pypdfium2_raw `
+            --hidden-import openpyxl `
+            --hidden-import tkinterdnd2 `
+            --hidden-import selftest `
+            main.py
+          $exe = "dist/生育津贴回执提取.exe"
+          if (-not (Test-Path $exe)) { throw "打包失败：没有生成 exe" }
+          Write-Host ("exe 大小: {0:N1} MB" -f ((Get-Item $exe).Length / 1MB))
+
+      - name: 冒烟测试（无界面自检 + 真实转换）
+        shell: pwsh
+        run: |
+          $exe = "dist/生育津贴回执提取.exe"
+          & $exe --selftest "test/同版式_合成样例_虚构数据.pdf"
+          if ($LASTEXITCODE -ne 0) { throw "自检失败" }
+
+          New-Item -ItemType Directory -Force -Path out | Out-Null
+          & $exe "test/同版式_合成样例_虚构数据.pdf" -o out
+          if ($LASTEXITCODE -ne 0) { throw "转换失败" }
+
+          $count = (Get-ChildItem out -Filter *.xlsx).Count
+          Write-Host "生成 xlsx 数量：$count"
+          if ($count -ne 2) { throw "预期 2 个 xlsx，实际 $count" }
+
+      - name: 整理分发包
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path pkg | Out-Null
+          Copy-Item "dist/生育津贴回执提取.exe" pkg/ -Force
+          Copy-Item "使用说明_Windows.md" pkg/ -Force
+          Compress-Archive -Path "pkg/*" `
+            -DestinationPath "dist/生育津贴回执提取-windows.zip" -Force
+          Get-ChildItem dist
+
+      - name: 上传产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: 生育津贴回执提取-windows
+          path: dist/生育津贴回执提取-windows.zip
+          retention-days: 30
+
+      - name: 打 tag 时附到 Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/生育津贴回执提取-windows.zip
