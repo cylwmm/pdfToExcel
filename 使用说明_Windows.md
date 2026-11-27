@@ -20,8 +20,23 @@
 
 ### 拿去就能用的文件
 
-本项目已通过 GitHub Actions 在 Windows 上构建好成品，就在 **`release/生育津贴回执提取.exe`**
-（119 MB，PE32+ GUI x86-64），直接复制到 Windows 双击即可，**不需要自己打包**。
+**不用自己打包，直接下载成品：**
+
+https://github.com/cylwmm/pdfToExcel/releases/download/v1.0.0/shengyujintie-huidan-extractor-windows.zip
+
+（约 113 MB。已在 Windows 上构建并验证：`PE32+ executable (GUI) x86-64`。）
+
+下载后解压，得到两个文件：
+
+```
+生育津贴回执提取.exe      119 MB   ← 双击这个
+使用说明_Windows.md
+```
+
+把 **`生育津贴回执提取.exe`** 复制到 Windows 任意位置（例如 `D:\工具\`）双击即可。
+**不需要装 Python、不需要联网。**
+
+版本页面：https://github.com/cylwmm/pdfToExcel/releases/tag/v1.0.0
 
 如果你想自己重新构建，产物同样是**一个 exe 文件**：
 
@@ -110,7 +125,7 @@ dist\生育津贴回执提取.exe
 
 macOS / Linux 上打包出来的**不是** Windows 的 exe（文件格式完全不同，拷过去双击无反应）。
 
-> **本项目已走过这条路并成功**：`release/生育津贴回执提取.exe` 就是由
+> **本项目已走过这条路并成功**：上面那个成品就是由
 > `.github/workflows/build-windows.yml` 在 windows-2025 / Python 3.12 上构建的，
 > 产物经 `file` 确认为 `PE32+ executable (GUI) x86-64`，CI 内置的自检与真实转换全部通过。
 > 想自己重跑，按下面步骤操作即可。
