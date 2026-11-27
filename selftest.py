@@ -30,8 +30,14 @@ _FAIL = "FAIL"
 _WARN = "WARN"
 
 
-def _report(name: str, level: str, detail: str) -> None:
-    _emit(f"{name:<12} {level:<4} {detail}")
+def _run(name: str, check, report) -> bool:
+    """执行一项检查并输出一行结论；检查函数返回 (level, detail)。"""
+    try:
+        level, detail = check()
+    except BaseException as exc:  # noqa: BLE001 - 任何异常都只让该项失败
+        level, detail = _FAIL, _trace(exc)
+    report(name, level, detail)
+    return level != _FAIL
 
 
 def _trace(exc: BaseException) -> str:
@@ -53,30 +59,26 @@ def _check_platform() -> bool:
     return True
 
 
-def _check_batch() -> bool:
+def _check_batch():
     try:
         from batch import DEFAULT_WORKERS
 
-        _report("batch", _PASS, f"workers={DEFAULT_WORKERS}")
-        return True
+        return _PASS, f"workers={DEFAULT_WORKERS}"
     except Exception as exc:  # noqa: BLE001
-        _report("batch", _FAIL, _trace(exc))
-        return False
+        return _FAIL, _trace(exc)
 
 
-def _check_ocr() -> bool:
+def _check_ocr():
     try:
         import extractor
 
         engine = extractor._get_ocr_engine()
-        _report("ocr", _PASS, type(engine).__name__)
-        return True
+        return _PASS, type(engine).__name__
     except Exception as exc:  # noqa: BLE001
-        _report("ocr", _FAIL, _trace(exc))
-        return False
+        return _FAIL, _trace(exc)
 
 
-def _check_pdfium(target: Path) -> bool:
+def _check_pdfium(target: Path):
     try:
         import pypdfium2
 
@@ -85,54 +87,45 @@ def _check_pdfium(target: Path) -> bool:
             pages = len(document)
         finally:
             document.close()
-        _report("pdfium", _PASS, f"pages={pages}")
-        return True
+        return _PASS, f"pages={pages}"
     except Exception as exc:  # noqa: BLE001
-        _report("pdfium", _FAIL, _trace(exc))
-        return False
+        return _FAIL, _trace(exc)
 
 
-def _check_extract(target: Path) -> bool:
+def _check_extract(target: Path):
     """跑一次真实提取，覆盖「渲染 → OCR → 取值」整条链路。"""
     try:
         from extractor import extract_fields
 
         fields = extract_fields(target)
         filled = sum(1 for value in fields.values() if value)
-        _report("extract", _PASS, f"{filled}/{len(fields)} fields")
-        return True
+        return _PASS, f"{filled}/{len(fields)} fields"
     except Exception as exc:  # noqa: BLE001
-        _report("extract", _FAIL, _trace(exc))
-        return False
+        return _FAIL, _trace(exc)
 
 
-def _check_tkdnd_data() -> bool:
+def _check_tkdnd_data():
     """tkdnd 的二进制与 tcl 脚本是否随包带上了 —— 这才是打包完整性问题。"""
     try:
         import tkinterdnd2
 
         base = Path(tkinterdnd2.__file__).parent / "tkdnd"
         if not base.is_dir():
-            _report("tkdnd-data", _FAIL, f"missing dir: {base}")
-            return False
+            return _FAIL, f"missing dir: {base}"
         system = platform.system()
         prefix = {"Windows": "win", "Darwin": "osx"}.get(system, "linux")
         candidates = [p for p in base.iterdir() if p.is_dir() and p.name.startswith(prefix)]
         if not candidates:
-            _report("tkdnd-data", _FAIL, f"no {prefix}* payload under {base}")
-            return False
+            return _FAIL, f"no {prefix}* payload under {base}"
         with_binary = [
             p for p in candidates
             if any(p.glob("*.dll")) or any(p.glob("*.dylib")) or any(p.glob("*.so"))
         ]
         if not with_binary:
-            _report("tkdnd-data", _FAIL, f"no tkdnd binary in {[p.name for p in candidates]}")
-            return False
-        _report("tkdnd-data", _PASS, ", ".join(sorted(p.name for p in with_binary)))
-        return True
+            return _FAIL, f"no tkdnd binary in {[p.name for p in candidates]}"
+        return _PASS, ", ".join(sorted(p.name for p in with_binary))
     except Exception as exc:  # noqa: BLE001
-        _report("tkdnd-data", _FAIL, _trace(exc))
-        return False
+        return _FAIL, _trace(exc)
 
 
 def _tk_probe_worker(result_path: str) -> None:
@@ -164,7 +157,7 @@ def _tk_probe_worker(result_path: str) -> None:
         pass
 
 
-def _check_window() -> bool:
+def _check_window():
     """尽力而为：能否真的创建窗口。失败只 WARN，因为可能没有桌面会话。"""
     with tempfile.TemporaryDirectory() as tmp:
         result = Path(tmp) / "tk.txt"
@@ -173,37 +166,30 @@ def _check_window() -> bool:
             proc = ctx.Process(target=_tk_probe_worker, args=(str(result),))
             proc.start()
         except Exception as exc:  # noqa: BLE001
-            _report("window", _WARN, f"cannot spawn probe: {_trace(exc)}")
-            return True
+            return _WARN, f"cannot spawn probe: {_trace(exc)}"
 
         proc.join(120)
         if proc.is_alive():
             proc.terminate()
             proc.join(5)
-            _report("window", _WARN, "tk probe timed out (no desktop session?)")
-            return True
+            return _WARN, "tk probe timed out (no desktop session?)"
 
         if not result.exists():
-            _report("window", _WARN,
-                    f"tk probe died (exitcode={proc.exitcode}); "
-                    f"no display/session in this environment")
-            return True
+            return _WARN, (f"tk probe died (exitcode={proc.exitcode}); "
+                           f"no display/session in this environment")
 
         try:
             level, detail = result.read_text(encoding="utf-8").split("\n", 1)
         except (OSError, ValueError) as exc:
-            _report("window", _WARN, f"unreadable probe result: {exc}")
-            return True
+            return _WARN, f"unreadable probe result: {exc}"
 
         if level == _PASS:
-            _report("window", _PASS, detail)
-            return True
+            return _PASS, detail
         # 有桌面会话却起不来，才是真的打包问题
-        _report("window", _FAIL, detail)
-        return False
+        return _FAIL, detail
 
 
-def _check_multiprocess(target: Path) -> bool:
+def _check_multiprocess(target: Path):
     """单份转换（主进程内），验证各依赖能协同工作。"""
     try:
         from batch import _convert_one
@@ -212,15 +198,13 @@ def _check_multiprocess(target: Path) -> bool:
             raw = _convert_one(str(target), tmp, False)
             status, message = raw[1], raw[2]
             produced = list(Path(tmp).glob("*.xlsx"))
-        ok = status == "ok" and bool(produced)
-        _report("convert", _PASS if ok else _FAIL, f"{status}: {message}")
-        return ok
+        level = _PASS if (status == "ok" and produced) else _FAIL
+        return level, f"{status}: {message}"
     except Exception as exc:  # noqa: BLE001
-        _report("convert", _FAIL, _trace(exc))
-        return False
+        return _FAIL, _trace(exc)
 
 
-def _check_pool(target: Path) -> bool:
+def _check_pool(target: Path):
     """进程池路径：冻结后 spawn 子进程要能独立导入模块。"""
     try:
         from batch import convert_many
@@ -229,12 +213,9 @@ def _check_pool(target: Path) -> bool:
             results = convert_many([target], Path(tmp), workers=2)
             produced = list(Path(tmp).glob("*.xlsx"))
         ok = len(results) == 1 and results[0].status == "ok" and bool(produced)
-        _report("processpool", _PASS if ok else _FAIL,
-                f"{len(results)} results, {len(produced)} files")
-        return ok
+        return (_PASS if ok else _FAIL), f"{len(results)} results, {len(produced)} files"
     except Exception as exc:  # noqa: BLE001
-        _report("processpool", _FAIL, _trace(exc))
-        return False
+        return _FAIL, _trace(exc)
 
 
 # --------------------------------------------------------------------------- #
@@ -245,24 +226,48 @@ def _check_pool(target: Path) -> bool:
 def run() -> int:
     args = [a for a in sys.argv[1:] if a != "--selftest"]
     if not args:
-        _emit("usage: <program> --selftest <path-to-receipt.pdf>")
+        _emit("usage: <program> --selftest <path-to-receipt.pdf> [--report <file>]")
         return 2
+
     target = Path(args[0])
+    # 可选：把整份结果同时写进文件。窗口化 exe 从命令行启动时拿不到
+    # 控制台输出（GUI 子系统），报告文件是唯一可靠的判据来源。
+    report_path: Path | None = None
+    if "--report" in args:
+        index = args.index("--report")
+        if index + 1 < len(args):
+            report_path = Path(args[index + 1])
+
     if not target.is_file():
         _emit(f"PDF not found: {target}")
         return 2
 
+    lines: list[str] = []
     _check_platform()
+
+    def report(name: str, level: str, detail: str) -> None:
+        line = f"{name:<12} {level:<4} {detail}"
+        _emit(line)
+        lines.append(line)
+
     checks = [
-        _check_batch(),
-        _check_ocr(),
-        _check_pdfium(target),
-        _check_extract(target),
-        _check_tkdnd_data(),
-        _check_multiprocess(target),
-        _check_pool(target),
-        _check_window(),  # 放最后：最可能让进程消失，别影响前面结论
+        _run("batch", lambda: _check_batch(), report),
+        _run("ocr", lambda: _check_ocr(), report),
+        _run("pdfium", lambda: _check_pdfium(target), report),
+        _run("extract", lambda: _check_extract(target), report),
+        _run("tkdnd-data", lambda: _check_tkdnd_data(), report),
+        _run("convert", lambda: _check_multiprocess(target), report),
+        _run("processpool", lambda: _check_pool(target), report),
+        _run("window", lambda: _check_window(), report),
     ]
     ok = all(checks)
-    _emit("SELFTEST " + ("PASS" if ok else "FAIL"))
+    verdict = "SELFTEST " + ("PASS" if ok else "FAIL")
+    _emit(verdict)
+    lines.append(verdict)
+
+    if report_path is not None:
+        try:
+            report_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        except OSError as exc:
+            _emit(f"WARN cannot write report {report_path}: {exc}")
     return 0 if ok else 1
