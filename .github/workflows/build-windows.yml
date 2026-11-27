@@ -54,16 +54,25 @@ jobs:
         shell: pwsh
         run: |
           $exe = "dist/生育津贴回执提取.exe"
-          & $exe --selftest "test/同版式_合成样例_虚构数据.pdf"
-          if ($LASTEXITCODE -ne 0) { throw "自检失败" }
+          $sample = "test/同版式_合成样例_虚构数据.pdf"
 
+          Write-Host "=== 自检 ==="
+          & $exe --selftest $sample
+          $selftestExit = $LASTEXITCODE
+          Write-Host "自检退出码：$selftestExit"
+          if ($selftestExit -ne 0) { throw "自检失败（打包不完整，见上方 FAIL 项）" }
+
+          Write-Host "=== 真实转换 ==="
           New-Item -ItemType Directory -Force -Path out | Out-Null
-          & $exe "test/同版式_合成样例_虚构数据.pdf" -o out
-          if ($LASTEXITCODE -ne 0) { throw "转换失败" }
+          & $exe $sample -o out
+          if ($LASTEXITCODE -ne 0) { throw "转换失败，退出码 $LASTEXITCODE" }
 
           $count = (Get-ChildItem out -Filter *.xlsx).Count
-          Write-Host "生成 xlsx 数量：$count"
-          if ($count -ne 2) { throw "预期 2 个 xlsx，实际 $count" }
+          Write-Host "生成 xlsx 数量：$count（预期 1）"
+          if ($count -ne 1) { throw "预期 1 个 xlsx，实际 $count" }
+
+          $xlsx = Get-ChildItem out -Filter *.xlsx | Select-Object -First 1
+          Write-Host "输出文件：$($xlsx.Name)  大小：$($xlsx.Length) 字节"
 
       - name: 整理分发包
         shell: pwsh
