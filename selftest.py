@@ -11,26 +11,25 @@ from __future__ import annotations
 import platform
 import sys
 import tempfile
-import traceback
 from pathlib import Path
+
+from console import emit as _emit
 
 
 def _report(name: str, ok: bool, detail: str) -> bool:
-    print(f"{name:<12} {'OK  ' if ok else 'FAIL'} {detail}", flush=True)
+    _emit(f"{name:<12} {'OK  ' if ok else 'FAIL'} {detail}")
     return ok
+
+
+def _trace(exc: BaseException) -> str:
+    """把异常转成字符串，避免 traceback 里有中文路径时再次编码失败。"""
+    return f"{type(exc).__name__}: {exc}"
 
 
 def _check_platform() -> bool:
     system = platform.system()
     machine = platform.machine()
-    print(f"{'platform':<12} {'':4} {system} {machine}  (python {platform.python_version()})",
-          flush=True)
-    if system == "Windows":
-        return True
-    # 不是 Windows 也不报警 —— 源码运行本来就该能跑；只是提示产物不能给 Windows 用。
-    print(f"{'note':<12} {'':4} 当前不是 Windows，此处的可执行文件是 "
-          f"{'macOS' if system == 'Darwin' else system} 产物，不能直接在 Windows 上运行。",
-          flush=True)
+    _emit(f"{'platform':<12} {'':4} {system} {machine}  (python {platform.python_version()})")
     return True
 
 
@@ -39,7 +38,7 @@ def _check_batch() -> bool:
         from batch import DEFAULT_WORKERS
         return _report("batch", True, f"workers={DEFAULT_WORKERS}")
     except Exception as exc:  # noqa: BLE001
-        return _report("batch", False, str(exc))
+        return _report("batch", False, _trace(exc))
 
 
 def _check_ocr() -> bool:
@@ -49,8 +48,7 @@ def _check_ocr() -> bool:
         engine = extractor._get_ocr_engine()
         return _report("ocr", True, type(engine).__name__)
     except Exception as exc:  # noqa: BLE001
-        traceback.print_exc()
-        return _report("ocr", False, str(exc))
+        return _report("ocr", False, _trace(exc))
 
 
 def _check_pdfium(target: Path) -> bool:
@@ -64,8 +62,7 @@ def _check_pdfium(target: Path) -> bool:
             document.close()
         return _report("pdfium", True, f"pages={pages}")
     except Exception as exc:  # noqa: BLE001
-        traceback.print_exc()
-        return _report("pdfium", False, str(exc))
+        return _report("pdfium", False, _trace(exc))
 
 
 def _check_extract(target: Path) -> bool:
@@ -75,10 +72,9 @@ def _check_extract(target: Path) -> bool:
 
         fields = extract_fields(target)
         filled = sum(1 for value in fields.values() if value)
-        return _report("extract", True, f"{filled}/{len(fields)} 个字段")
+        return _report("extract", True, f"{filled}/{len(fields)} fields")
     except Exception as exc:  # noqa: BLE001
-        traceback.print_exc()
-        return _report("extract", False, str(exc))
+        return _report("extract", False, _trace(exc))
 
 
 def _check_dnd() -> bool:
@@ -86,33 +82,32 @@ def _check_dnd() -> bool:
         import gui
 
         klass = gui._base_tk_class()
-        if "tkinterdnd2" not in f"{klass.__module__}":
-            return _report("dnd", False, f"回退到 {klass.__module__}.{klass.__name__}，拖放不可用")
+        module = f"{klass.__module__}.{klass.__name__}"
+        if "tkinterdnd2" not in module:
+            return _report("dnd", False, f"fallback to {module}, drag & drop unavailable")
         root = klass()
         try:
             root.withdraw()
         finally:
             root.destroy()
-        return _report("dnd", True, f"{klass.__module__}.{klass.__name__}")
+        return _report("dnd", True, module)
     except Exception as exc:  # noqa: BLE001
-        traceback.print_exc()
-        return _report("dnd", False, str(exc))
+        return _report("dnd", False, _trace(exc))
 
 
 def _check_multiprocess(target: Path) -> bool:
-    """真正起一个子进程跑一次转换 —— Windows 冻结环境下最容易坏的就是这里。"""
+    """单份转换（不走进程池），验证子进程里各依赖可用。"""
     try:
         from batch import _convert_one
 
         with tempfile.TemporaryDirectory() as tmp:
             raw = _convert_one(str(target), tmp, False)
-            _, status, message = raw[0], raw[1], raw[2]
+            status, message = raw[1], raw[2]
             produced = list(Path(tmp).glob("*.xlsx"))
         ok = status == "ok" and bool(produced)
         return _report("multiproc", ok, f"{status}: {message}")
     except Exception as exc:  # noqa: BLE001
-        traceback.print_exc()
-        return _report("multiproc", False, str(exc))
+        return _report("multiproc", False, _trace(exc))
 
 
 def _check_pool(target: Path) -> bool:
@@ -124,23 +119,22 @@ def _check_pool(target: Path) -> bool:
             results = convert_many([target], Path(tmp), workers=2)
             produced = list(Path(tmp).glob("*.xlsx"))
         ok = len(results) == 1 and results[0].status == "ok" and bool(produced)
-        return _report("processpool", ok, f"{len(results)} 个结果, {len(produced)} 个文件")
+        return _report("processpool", ok, f"{len(results)} results, {len(produced)} files")
     except Exception as exc:  # noqa: BLE001
-        traceback.print_exc()
-        return _report("processpool", False, str(exc))
+        return _report("processpool", False, _trace(exc))
 
 
 def run() -> int:
     args = [a for a in sys.argv[1:] if a != "--selftest"]
     if not args:
-        print("用法：<程序> --selftest <某个回执.pdf>", file=sys.stderr)
+        _emit("usage: <program> --selftest <path-to-receipt.pdf>")
         return 2
     target = Path(args[0])
     if not target.is_file():
-        print(f"找不到 PDF：{target}", file=sys.stderr)
+        _emit(f"PDF not found: {target}")
         return 2
 
-    print(f"frozen = {getattr(sys, 'frozen', False)}", flush=True)
+    _emit(f"frozen = {getattr(sys, 'frozen', False)}")
     checks = [
         _check_platform(),
         _check_batch(),
@@ -152,5 +146,5 @@ def run() -> int:
         _check_pool(target),
     ]
     ok = all(checks)
-    print("SELFTEST", "PASS" if ok else "FAIL", flush=True)
+    _emit("SELFTEST " + ("PASS" if ok else "FAIL"))
     return 0 if ok else 1

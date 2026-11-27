@@ -12,6 +12,8 @@ import multiprocessing
 import sys
 from pathlib import Path
 
+from console import emit, emit_err
+
 
 def collect_pdfs(inputs: list[Path]) -> list[Path]:
     """展开目录、过滤非 PDF、按路径去重。"""
@@ -22,7 +24,7 @@ def collect_pdfs(inputs: list[Path]) -> list[Path]:
         for path in candidates:
             if path.suffix.lower() != ".pdf":
                 if item.is_file():
-                    print(f"跳过（不是 PDF）：{path}", file=sys.stderr)
+                    emit_err(f"跳过（不是 PDF）：{path}")
                 continue
             resolved = path.resolve()
             if resolved in seen:
@@ -55,31 +57,31 @@ def _run_cli(argv: list[str]) -> int:
 
     paths = collect_pdfs(args.pdfs)
     if not paths:
-        print("没有可转换的 PDF。", file=sys.stderr)
+        emit_err("没有可转换的 PDF。")
         return 2
 
     output_dir = args.output_dir or default_output_dir()
     total = len(paths)
-    print(f"共 {total} 个 PDF，并发 {args.jobs}，输出到 {output_dir}", flush=True)
+    emit(f"共 {total} 个 PDF，并发 {args.jobs}，输出到 {output_dir}")
 
     def on_progress(progress: Progress) -> None:
-        print(
+        emit(
             f"\r[{progress.done}/{progress.total}] {progress.percent:5.1f}% "
             f"ok={progress.ok} fail={progress.failed} {progress.current:<28}",
-            end="", flush=True,
+            end="",
         )
 
     started = time.perf_counter()
     results = convert_many(paths, output_dir, workers=args.jobs, on_progress=on_progress)
     elapsed = time.perf_counter() - started
-    print()
+    emit()
 
     failed = [item for item in results if item.status != "ok"]
     for item in failed:
-        print(f"失败 {item.pdf.name}: {item.message}", file=sys.stderr)
+        emit_err(f"失败 {item.pdf.name}: {item.message}")
     ok = len(results) - len(failed)
-    print(f"完成：成功 {ok}，失败 {len(failed)}，耗时 {elapsed:.1f} 秒")
-    print(f"输出目录：{output_dir.resolve()}")
+    emit(f"完成：成功 {ok}，失败 {len(failed)}，耗时 {elapsed:.1f} 秒")
+    emit(f"输出目录：{output_dir.resolve()}")
     return 0 if ok else 1
 
 

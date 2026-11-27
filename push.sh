@@ -2,6 +2,7 @@
 # 一键推送：配好仓库地址后执行本脚本。
 # 用法：
 #   ./push.sh https://github.com/你的用户名/pdfToExcel.git
+#   GH_TOKEN=github_pat_xxx ./push.sh          # 用环境变量里的 token 免交互推送
 # 不传参数时，使用已配置的 origin。
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -29,8 +30,8 @@ case "$url" in
         ;;
 esac
 
-# 推送前再确认一次敏感文件没有被跟踪
-leaked="$(git ls-files | grep -E '^pdf/|\.venv/|\.idea/|^dist/|^build/' || true)"
+# 推送前确认敏感文件没有被跟踪
+leaked="$(git ls-files | grep -E '^pdf/|\.venv/|\.idea/|^dist/|^build/|\.ghtok' || true)"
 if [ -n "$leaked" ]; then
     echo "错误：以下不该提交的文件被 Git 跟踪了，请先处理：" >&2
     echo "$leaked" >&2
@@ -39,7 +40,19 @@ fi
 
 branch="$(git branch --show-current)"
 echo "推送 $branch → $url"
-git push -u origin "$branch"
+
+# 有 GH_TOKEN 就走免交互推送；否则用 git 默认的凭据流程
+if [ -n "${GH_TOKEN:-}" ]; then
+    clean_url="$(printf '%s' "$url" | sed -E 's#https://[^@]*@#https://#')"
+    remote_path="${clean_url#https://github.com/}"
+    # 环境里设了 GIT_TERMINAL_PROMPT=0 / SSH_ASKPASS=/usr/bin/false，
+    # 必须清掉并临时关掉 credential.helper，token 才会生效。
+    env -u GIT_TERMINAL_PROMPT -u SSH_ASKPASS -u GIT_ASKPASS \
+        git -c credential.helper= \
+        push "https://x-access-token:${GH_TOKEN}@github.com/${remote_path}" "$branch:${branch}"
+else
+    git push -u origin "$branch"
+fi
 
 echo
 echo "推送完成。"
