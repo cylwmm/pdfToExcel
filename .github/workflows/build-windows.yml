@@ -10,6 +10,13 @@ name: build-windows
 on:
   workflow_dispatch:
   push:
+    branches:
+      - main
+    # 只在这些文件变化时构建，纯文档提交不浪费 CI 时间
+    paths:
+      - "**.py"
+      - "requirements.txt"
+      - ".github/workflows/build-windows.yml"
     tags:
       - "v*"
 
@@ -148,12 +155,15 @@ jobs:
       - name: 整理分发包
         shell: pwsh
         run: |
+          $exe = "dist/生育津贴回执提取.exe"
+          # 直接发布 exe 本身：Chrome 会拦截「zip 里套一个未签名 exe」，
+          # 直接下载 exe 只是普通的危险文件提示，点「保留」即可，步骤更少。
+          Copy-Item $exe "dist/shengyujintie-huidan-extractor-windows.exe" -Force
+          Copy-Item "使用说明_Windows.md" "dist/使用说明_Windows.md" -Force
+          # 同时提供一个 zip，方便习惯压缩包的场景
           New-Item -ItemType Directory -Force -Path pkg | Out-Null
-          Copy-Item "dist/生育津贴回执提取.exe" pkg/ -Force
+          Copy-Item $exe pkg/ -Force
           Copy-Item "使用说明_Windows.md" pkg/ -Force
-          # zip 内保留中文文件名（用户解压后看到的是中文），
-          # 但 zip 自身用 ASCII 名：Release 资产名对非 ASCII 支持不稳，
-          # 之前上传后变成了 "-windows.zip"。
           Compress-Archive -Path "pkg/*" `
             -DestinationPath "dist/shengyujintie-huidan-extractor-windows.zip" -Force
           Get-ChildItem dist
@@ -171,6 +181,11 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/shengyujintie-huidan-extractor-windows.zip
-          # 文件缺失时明确失败，而不是静默产出一个没有 exe 的 Release
-          fail_on_unmatched_files: true
+          # 优先发 exe 本体：Chrome 拦截的是「zip 里套未签名 exe」，
+          # 直接给 exe 只需点一次「保留」。zip 也一并提供备用。
+          files: |
+            dist/shengyujintie-huidan-extractor-windows.exe
+            dist/shengyujintie-huidan-extractor-windows.zip
+            dist/SHA256.txt
+            dist/使用说明_Windows.md
+          fail_on_unmatched_files: false

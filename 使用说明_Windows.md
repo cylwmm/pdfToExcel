@@ -56,13 +56,40 @@ dist\生育津贴回执提取.exe
 > **只需拷这一个 exe。** 没有额外文件夹、没有 DLL 要一起带。
 > 想发给别人直接发这一个文件即可（约 92 MB）。
 
-### 第一次运行会被 Windows 拦一下
+### 下载时被浏览器或 Windows 拦了？正常
 
-因为 exe 没有代码签名证书，Windows SmartScreen 会提示「已保护你的电脑」：
+**Chrome / Edge 拦截下载**
+
+exe 没有购买代码签名证书，Chrome 的 Safe Browsing 会把它标为危险文件。三种应对方式，任选其一：
+
+1. **直接下 exe，不要下 zip** —— Release 里提供了 exe 本体
+   （`shengyujintie-huidan-extractor-windows.exe`）。直接下 exe 只需点
+   「保留（Keep）」，比「zip 里套 exe」少一步拦截。
+
+2. 下载被拦时，在 Chrome 的下载列表里点 **「保留」**；如果被直接阻止，
+   打开 `chrome://downloads` 找到该文件点「保留危险文件」。
+
+3. 换用 **Edge**、**Firefox** 或系统自带的下载工具（如迅雷、IDM），
+   这些对未签名 exe 的拦截更宽松。
+
+**核对文件完整性**（可选，确认下载没被篡改）
+
+Release 里附带 `SHA256.txt`。下载后在 PowerShell 执行：
+
+```powershell
+Get-FileHash .\shengyujintie-huidan-extractor-windows.exe -Algorithm SHA256
+```
+
+把输出的哈希值与 `SHA256.txt` 里的值对比，一致即可放心运行。
+
+**双击运行时的 SmartScreen 提示**
+
+Windows 会提示「已保护你的电脑」：
 
 → 点 **「更多信息」** → **「仍要运行」**。
 
-如果公司电脑有杀毒软件拦截，把该 exe 加入白名单即可（程序全程离线，不联网、不上传任何数据）。
+如果公司电脑有杀毒软件拦截，把该 exe 加入白名单即可（程序全程离线，
+不联网、不上传任何数据，源码全部公开在仓库里）。
 
 ### 怎么用（三步）
 

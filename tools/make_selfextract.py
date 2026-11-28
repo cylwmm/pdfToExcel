@@ -136,7 +136,19 @@ def main() -> int:
     for extra in (DIST / APP_NAME, DIST / "_launcher", WORK / "launcher"):
         shutil.rmtree(extra, ignore_errors=True)
 
+    # 生成校验值：用户下载后可自行核对，也是应对浏览器「危险文件」提示的依据
+    import hashlib
+
+    digest = hashlib.sha256()
+    with target.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+            digest.update(chunk)
+    sha = digest.hexdigest()
+    (DIST / "SHA256.txt").write_text(
+        f"{sha}  {target.name}\n", encoding="utf-8")
+
     emit(f"\n分发给用户的文件：{target}")
+    emit(f"SHA256: {sha}")
     emit("把说明文档一起放到 pkg/ 后压成 zip 即可。")
     return 0
 
