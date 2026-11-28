@@ -61,9 +61,17 @@ def _check_platform() -> bool:
 
 def _check_batch():
     try:
+        import os
+
+        import extractor
         from batch import DEFAULT_WORKERS
 
-        return _PASS, f"workers={DEFAULT_WORKERS}"
+        cores = os.cpu_count() or 1
+        # 与 batch.convert_many 的算法保持一致，便于判断「为什么慢」
+        intra_single = min(12, max(2, cores - 1))
+        return _PASS, (f"cores={cores} workers={DEFAULT_WORKERS} "
+                       f"single_intra={intra_single} "
+                       f"render_scale={extractor.RENDER_SCALE}")
     except Exception as exc:  # noqa: BLE001
         return _FAIL, _trace(exc)
 
