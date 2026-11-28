@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import multiprocessing
 import os
+import tempfile
 import threading
 import time
 from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
@@ -85,7 +86,13 @@ def _save_over_existing(workbook, target: Path) -> None:
     覆盖前先写临时文件再替换，避免写到一半失败把原文件弄坏。
     """
     target.parent.mkdir(parents=True, exist_ok=True)
-    tmp = target.with_name(target.name + ".tmp")
+    # 临时文件名必须唯一：如果两个实例同时写同一个目标，固定名会让
+    # 一方的 os.replace 把另一方正在写的临时文件搬走，
+    # 对方随后抛 FileNotFoundError，表现为「转换失败」。
+    fd, tmp_name = tempfile.mkstemp(
+        prefix=target.stem + ".", suffix=".tmp", dir=str(target.parent))
+    os.close(fd)
+    tmp = Path(tmp_name)
     try:
         workbook.save(tmp)
         os.replace(tmp, target)
