@@ -11,7 +11,6 @@ from openpyxl.worksheet.worksheet import Worksheet
 
 from extractor import BASIC_FIELDS, MONTH_FIELDS, parse_amount
 
-TITLE = "广州市职工生育保险待遇申报受理回执汇总"
 SUMMARY_SHEET_TITLE = "汇总"
 AMOUNT_FORMAT = "#,##0.00"
 DAY_FORMAT = "0"
@@ -26,16 +25,14 @@ _CENTER = Alignment(horizontal="center", vertical="center", wrap_text=True)
 _LEFT = Alignment(horizontal="left", vertical="center", wrap_text=True)
 _RIGHT = Alignment(horizontal="right", vertical="center")
 
-_MONTH_KEYS = [name for name, _ in MONTH_FIELDS if name != "合计"]
-# 需要保持文本：避免身份证号变科学计数、日期被 Excel 改写
-TEXT_FIELDS = {"身份证号码", "受理号(穗好办查询)", "生育/手术时间"}
-AMOUNT_FIELDS = {"计发基数", "合计", *_MONTH_KEYS}
-
-# 表头顺序与用户提供的截图一致：基础信息 8 列 + 分月明细 8 列
+# 表头顺序：基础信息 8 列 + 分月明细 8 列
 COLUMN_NAMES: Sequence[str] = [name for name, _ in BASIC_FIELDS] + [name for name, _ in MONTH_FIELDS]
 
-# 数值字段（用于决定单元格类型与格式）
-_NUMERIC_FIELDS = AMOUNT_FIELDS | {"假期天数"}
+# 写数字的字段（其余写文本）；金额列带千分位，天数用整数格式
+AMOUNT_FIELDS = {"计发基数", "合计", *(n for n, _ in MONTH_FIELDS if n != "合计")}
+NUMERIC_FIELDS = AMOUNT_FIELDS | {"假期天数"}
+# 必须写成文本：避免身份证号变科学计数、日期被 Excel 改写
+TEXT_FIELDS = {"身份证号码", "受理号(穗好办查询)", "生育/手术时间"}
 
 # 列宽（按内容长度给，明细金额列窄一些）
 _COLUMN_WIDTHS = {
@@ -57,7 +54,7 @@ def cell_value(name: str, raw: str):
     text = (raw or "").strip()
     if not text:
         return None
-    if name in _NUMERIC_FIELDS:
+    if name in NUMERIC_FIELDS:
         number = parse_amount(text)
         if number is not None:
             return int(number) if name == "假期天数" or number.is_integer() else number

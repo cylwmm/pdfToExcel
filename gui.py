@@ -1,4 +1,4 @@
-"""界面：拖入或选择一批 PDF → 每份生成一个同名 Excel。
+"""界面：拖入或选择一批 PDF → 汇总成一个 Excel，一行一个 PDF。
 
 设计要点：
 - 拖放区 + 选择按钮，支持多选、支持整个文件夹，一次加 1000 份也不卡。
@@ -21,7 +21,7 @@ from typing import Dict, List, Optional
 from batch import DEFAULT_WORKERS, Progress, Result, convert_many
 
 APP_TITLE = "生育津贴回执 PDF → Excel"
-APP_SUBTITLE = "拖入 PDF，每份生成一个同名 Excel，自动识别首页字段"
+APP_SUBTITLE = "拖入 PDF，汇总成一个 Excel（一行一个），自动识别首页字段"
 PAD = 14
 # 文件列表最小高度：窗口很矮时列表压到这个高度，其余内容靠整页滚动查看
 LIST_MIN_HEIGHT = 120
@@ -40,7 +40,6 @@ RUNNING = "#1D4ED8"
 WAIT = "#64748B"
 
 UI_FONT = "PingFang SC" if sys.platform == "darwin" else "Microsoft YaHei UI"
-MONO_FONT = "Menlo" if sys.platform == "darwin" else "Consolas"
 
 
 def default_output_file() -> Path:
@@ -120,7 +119,6 @@ class App(_base_tk_class()):
         self.status_text = tk.StringVar(value="等待添加 PDF")
         self.summary_text = tk.StringVar(value="")
         self._events: "queue.Queue[tuple]" = queue.Queue()
-        self._pending_status: Dict[str, str] = {}
         self._worker: Optional[threading.Thread] = None
         self._cancel = threading.Event()
         self._last_progress: Optional[Progress] = None
@@ -143,15 +141,11 @@ class App(_base_tk_class()):
         except tk.TclError:
             pass
         style.configure(".", font=(UI_FONT, 11), background=BG, foreground=TEXT)
-        style.configure("Card.TFrame", background=CARD)
         style.configure("TFrame", background=BG)
         style.configure("TLabel", background=BG, foreground=TEXT)
         style.configure("Muted.TLabel", background=BG, foreground=MUTED, font=(UI_FONT, 10))
         style.configure("Title.TLabel", background=BG, foreground=TEXT, font=(UI_FONT, 19, "bold"))
         style.configure("Sub.TLabel", background=BG, foreground=MUTED, font=(UI_FONT, 11))
-        style.configure("Card.TLabel", background=CARD, foreground=TEXT)
-        style.configure("CardMuted.TLabel", background=CARD, foreground=MUTED,
-                        font=(UI_FONT, 10))
         style.configure("TButton", padding=(12, 7), font=(UI_FONT, 11))
         style.configure("Accent.TButton", background=ACCENT, foreground="#FFFFFF",
                         borderwidth=0, focusthickness=0, padding=(18, 9),
@@ -159,8 +153,6 @@ class App(_base_tk_class()):
         style.map("Accent.TButton",
                   background=[("active", ACCENT_DARK), ("disabled", "#BFDBFE")],
                   foreground=[("disabled", "#FFFFFF")])
-        style.configure("Ghost.TButton", background=BG, foreground=TEXT, borderwidth=0)
-        style.map("Ghost.TButton", background=[("active", CARD)])
         style.configure("Treeview", font=(UI_FONT, 11), rowheight=28,
                         background=BG, fieldbackground=BG, borderwidth=0)
         style.configure("Treeview.Heading", font=(UI_FONT, 10, "bold"),
@@ -202,7 +194,6 @@ class App(_base_tk_class()):
         # ---- 拖放区 ----
         self.drop = tk.Canvas(outer, height=132, bg=BG, highlightthickness=0, cursor="hand2")
         self.drop.pack(fill="x", pady=(PAD, 0))
-        self._drop_shapes: List[int] = []
         self.drop.bind("<Configure>", lambda _event: self._draw_drop_zone())
         self.drop.bind("<Button-1>", lambda _event: self._add_files())
         self.drop.bind("<Enter>", lambda _event: self._set_drop_hover(True))
@@ -505,11 +496,11 @@ class App(_base_tk_class()):
         self.progress.configure(value=0)
 
     def _restripe(self) -> None:
+        """重新编号并交替底色（删除中间项后调用）。"""
         for index, iid in enumerate(self.tree.get_children()):
             self.tree.set(iid, "no", index + 1)
-            tags = list(self.tree.item(iid, "tags"))
-            tags = [tag for tag in tags if tag not in ("odd", "even")]
-            self.tree.item(iid, tags=[self._stripe_tag(index), *tags])
+            state = [t for t in self.tree.item(iid, "tags") if t not in ("odd", "even")]
+            self.tree.item(iid, tags=[self._stripe_tag(index), *state])
 
     def _choose_output(self) -> None:
         chosen = filedialog.asksaveasfilename(
@@ -550,7 +541,6 @@ class App(_base_tk_class()):
         self.open_button.configure(state="disabled")
         self.progress.configure(maximum=100, value=0)
         self.summary_text.set("")
-        self._pending_status.clear()
         for iid in self.tree.get_children():
             self._set_status(iid, "排队中", "st_wait")
         self.status_text.set(f"开始处理 {len(self.files)} 个 PDF…")
@@ -579,11 +569,9 @@ class App(_base_tk_class()):
     def _set_status(self, iid: str, text: str, tag: str) -> None:
         if not self.tree.exists(iid):
             return
-        self._pending_status[iid] = text
         self.tree.set(iid, "status", text)
-        keep = [item for item in self.tree.item(iid, "tags")
-                if not str(item).startswith("st_")]
-        self.tree.item(iid, tags=[*keep, tag])
+        base = [t for t in self.tree.item(iid, "tags") if not str(t).startswith("st_")]
+        self.tree.item(iid, tags=[*base, tag])
 
     def destroy(self) -> None:
         """关窗时停掉轮询，避免后台线程收尾时操作已销毁的控件。"""
@@ -660,7 +648,7 @@ class App(_base_tk_class()):
                 f"成功 {ok} 个，失败 {failed} 个。\n失败原因见列表中的状态列。\n\n输出：{output}",
             )
         else:
-            messagebox.showinfo(APP_TITLE, f"已生成 {ok} 个 Excel。\n\n输出：{output}")
+            messagebox.showinfo(APP_TITLE, f"已汇总 {ok} 个 PDF。\n\n输出：{output}")
 
     def _on_error(self, message: str) -> None:
         self._set_running(False)

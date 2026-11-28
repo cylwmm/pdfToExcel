@@ -19,7 +19,7 @@ from console import emit, emit_err
 
 
 def collect_pdfs(inputs: list[Path]) -> list[Path]:
-    """展开目录、过滤非 PDF、按路径去重。"""
+    """展开目录、过滤非 PDF、按真实路径去重（保持输入顺序）。"""
     seen: set[Path] = set()
     paths: list[Path] = []
     for item in inputs:
@@ -29,11 +29,10 @@ def collect_pdfs(inputs: list[Path]) -> list[Path]:
                 if item.is_file():
                     emit_err(f"跳过（不是 PDF）：{path}")
                 continue
-            resolved = path.resolve()
-            if resolved in seen:
-                continue
-            seen.add(resolved)
-            paths.append(path)
+            real = path.resolve()
+            if real not in seen:
+                seen.add(real)
+                paths.append(path)
     return paths
 
 
@@ -90,33 +89,33 @@ def _run_cli(argv: list[str]) -> int:
 
 
 def _warm_up() -> int:
-    """预热：加载 OCR 引擎与常用模块，让后续启动不用再付首次加载开销。
+    """预热：加载 OCR 引擎，让后续启动不用再付首次加载开销。
 
     由自解压启动器在解包后自动调用一次，也可手动执行。
     """
-    from console import emit
-
     try:
         import extractor
 
         extractor._get_ocr_engine()
         emit("warmup OK")
-        return 0
     except Exception as exc:  # noqa: BLE001 - 预热失败不该阻塞用户
         emit(f"warmup skipped: {type(exc).__name__}: {exc}")
-        return 0
+    return 0
 
 
 def main() -> int:
     multiprocessing.freeze_support()  # Windows / PyInstaller 打包后必须
-    if len(sys.argv) > 1 and sys.argv[1] == "--warmup":
+    command = sys.argv[1] if len(sys.argv) > 1 else None
+
+    if command == "--warmup":
         return _warm_up()
-    if len(sys.argv) > 1 and sys.argv[1] == "--selftest":
+    if command == "--selftest":
         import selftest
 
         return selftest.run()
-    if len(sys.argv) > 1:
+    if command:
         return _run_cli(sys.argv[1:])
+
     from gui import run
 
     run()

@@ -20,6 +20,7 @@ import multiprocessing
 import platform
 import sys
 import tempfile
+from typing import Tuple
 from pathlib import Path
 
 from console import emit as _emit
@@ -197,19 +198,32 @@ def _check_window():
         return _FAIL, detail
 
 
-def _check_multiprocess(target: Path):
-    """单份转换（主进程内），验证各依赖能协同工作。"""
-    try:
-        from batch import convert_many
+def _convert_in_temp(target: Path, workers: int, use_processes: bool) -> Tuple:
+    """在临时目录里跑一次转换，返回 (结果, 生成的数据行数, 实际写出的文件是否存在)。
 
-        with tempfile.TemporaryDirectory() as tmp:
-            out = Path(tmp) / "汇总.xlsx"
-            results = convert_many([target], out, workers=1, use_processes=False)
-            # 必须在 with 块内判断：退出后临时目录已被删除
-            existed = out.is_file()
-            detail = results[0].message if results else "no result"
-        ok = len(results) == 1 and results[0].status == "ok" and existed
-        return (_PASS if ok else _FAIL), f"{detail}, xlsx={existed}"
+    行数与文件存在性必须在临时目录销毁前读出来。
+    """
+    from batch import convert_many
+
+    with tempfile.TemporaryDirectory() as tmp:
+        out = Path(tmp) / "汇总.xlsx"
+        results = convert_many([target], out, workers=workers,
+                               use_processes=use_processes)
+        rows = 0
+        if out.is_file():
+            from openpyxl import load_workbook
+
+            rows = load_workbook(out).active.max_row - 1
+        return results, rows, out.is_file()
+
+
+def _check_multiprocess(target: Path):
+    """主进程内串行转换，验证各依赖能协同工作。"""
+    try:
+        results, rows, written = _convert_in_temp(target, workers=1, use_processes=False)
+        ok = len(results) == 1 and results[0].status == "ok" and rows == 1 and written
+        detail = results[0].message if results else "no result"
+        return (_PASS if ok else _FAIL), f"{detail}, rows={rows}"
     except Exception as exc:  # noqa: BLE001
         return _FAIL, _trace(exc)
 
@@ -217,20 +231,11 @@ def _check_multiprocess(target: Path):
 def _check_pool(target: Path):
     """进程池路径：冻结后 spawn 子进程要能独立导入模块。
 
-    注意目标必须是**文件路径**（汇总到一个 Excel），不能传目录。
+    输出必须是**文件路径**（汇总成一个 Excel），不能传目录。
     """
     try:
-        from batch import convert_many
-
-        with tempfile.TemporaryDirectory() as tmp:
-            out = Path(tmp) / "汇总.xlsx"
-            results = convert_many([target], out, workers=2)
-            rows = 0
-            if out.is_file():
-                from openpyxl import load_workbook
-
-                rows = load_workbook(out).active.max_row - 1
-            ok = (len(results) == 1 and results[0].status == "ok" and rows == 1)
+        results, rows, written = _convert_in_temp(target, workers=2, use_processes=True)
+        ok = len(results) == 1 and results[0].status == "ok" and rows == 1 and written
         return (_PASS if ok else _FAIL), f"{len(results)} results, rows={rows}"
     except Exception as exc:  # noqa: BLE001
         return _FAIL, _trace(exc)

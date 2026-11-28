@@ -42,8 +42,6 @@ class Result:
     status: str  # "ok" | "failed"
     message: str
     output: Optional[Path] = None
-    fields_filled: int = 0
-    fields_total: int = 0
     fields: Dict[str, str] = field(default_factory=dict)
 
 
@@ -66,18 +64,6 @@ ProgressCallback = Callable[[Progress], None]
 ResultCallback = Callable[[Result], None]
 
 
-def unique_output_path(path: Path) -> Path:
-    """同名文件已存在时加序号，绝不覆盖已有文件。"""
-    if not path.exists():
-        return path
-    index = 2
-    while True:
-        candidate = path.with_name(f"{path.stem}_{index}{path.suffix}")
-        if not candidate.exists():
-            return candidate
-        index += 1
-
-
 def _save_over_existing(workbook, target: Path) -> None:
     """保存到指定路径，覆盖同名文件。
 
@@ -97,11 +83,7 @@ def _save_over_existing(workbook, target: Path) -> None:
         workbook.save(tmp)
         os.replace(tmp, target)
     finally:
-        if tmp.exists():
-            try:
-                tmp.unlink()
-            except OSError:
-                pass
+        tmp.unlink(missing_ok=True)
 
 
 def _extract_one(pdf: str, prefer_text: bool, intra_threads: int = 0) -> Tuple:
@@ -123,12 +105,10 @@ def _extract_one(pdf: str, prefer_text: bool, intra_threads: int = 0) -> Tuple:
 
 def _to_result(raw: Tuple) -> Result:
     pdf, status, message, fields = raw
-    filled = sum(1 for value in fields.values() if value)
-    total = len(fields) if fields else 0
     if status == "ok":
-        message = f"{filled}/{total} 个字段"
-    return Result(Path(pdf), status, message, fields_filled=filled,
-                  fields_total=total, fields=fields)
+        filled = sum(1 for value in fields.values() if value)
+        message = f"{filled}/{len(fields)} 个字段"
+    return Result(Path(pdf), status, message, fields=fields)
 
 
 def _safe_extract(pdf: str, prefer_text: bool, intra: int = 0) -> Result:
@@ -181,49 +161,43 @@ def convert_many(
         on_progress(Progress(done=done, total=total, current=current,
                              elapsed=elapsed, ok=ok, failed=failed, eta_seconds=eta))
 
-    # 先快速分流：有文本层的直接读，不占 OCR 进程。
+    def stopped() -> bool:
+        return cancel is not None and cancel.is_set()
+
+    def run_serial(batch: List[str], prefer_text: bool, intra: int = 0) -> None:
+        """在主进程逐个处理；中途取消则立即停。"""
+        for pdf in batch:
+            if stopped():
+                return
+            emit(_safe_extract(pdf, prefer_text, intra))
+            report(Path(pdf).name)
+
+    # 分流：有文本层的直接读，毫秒级，不占 OCR 进程。
     text_paths: List[str] = []
     scan_paths: List[str] = []
     for path in paths:
-        if cancel is not None and cancel.is_set():
+        if stopped():
             break
-        text_paths.append(str(path)) if has_text_layer(path) else scan_paths.append(str(path))
+        target = text_paths if has_text_layer(path) else scan_paths
+        target.append(str(path))
 
     report("准备中…")
+    run_serial(text_paths, prefer_text=True)
 
-    for pdf in text_paths:
-        if cancel is not None and cancel.is_set():
-            break
-        emit(_safe_extract(pdf, True))
-        report(Path(pdf).name)
-
-    remaining = len(scan_paths)
-    processes = min(max(1, workers), remaining) if remaining else 0
-    # 单引擎线程数 = 总核数 / 并发进程数。实测单份扫描件在 8~12 线程最快
-    # （1 线程 3480ms / 4 线程 1693ms / 8 线程 1409ms / 12 线程 1321ms /
-    #   15 线程 1463ms —— 超过 12 个线程反而因调度开销变慢）。
-    # 大批量时进程已占满核数，单实例只留少量线程，避免抢核。
+    # 单引擎线程数 = 总核数 / 并发进程数。实测单份扫描件 8~12 线程最快
+    # （1 线程 3480ms / 8 线程 1409ms / 12 线程 1321ms / 15 线程 1463ms），
+    # 超过 12 个线程反而因调度开销变慢；大批量时进程已占满核数，单实例少留线程。
+    processes = min(max(1, workers), len(scan_paths))
     cores = os.cpu_count() or 4
-    if processes > 1:
-        intra = max(1, cores // processes)
-    else:
-        intra = min(12, max(2, cores - 1))
+    intra = max(1, cores // processes) if processes > 1 else min(12, max(2, cores - 1))
     extractor.set_ocr_parallelism(intra)
 
     if processes > 1 and use_processes:
-        unprocessed = _run_pool(scan_paths, processes, emit, report, cancel, intra)
-        # 进程池不可用（打包成 exe、或子进程崩溃）时，剩下的退回本进程串行处理。
-        for pdf in unprocessed:
-            if cancel is not None and cancel.is_set():
-                break
-            emit(_safe_extract(pdf, False, intra))
-            report(Path(pdf).name)
+        # 进程池不可用（打包成 exe、或子进程崩溃）时，剩下的退回本进程处理。
+        run_serial(_run_pool(scan_paths, processes, emit, report, cancel, intra),
+                   prefer_text=False, intra=intra)
     else:
-        for pdf in scan_paths:
-            if cancel is not None and cancel.is_set():
-                break
-            emit(_safe_extract(pdf, False, intra))
-            report(Path(pdf).name)
+        run_serial(scan_paths, prefer_text=False, intra=intra)
 
     # 汇总写出：严格按输入顺序，保证表格行序与用户选择的文件顺序一致
     _write_summary(paths, by_path, output_path, on_progress_report=report)

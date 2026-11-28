@@ -23,13 +23,8 @@ PAGE_INDEX = 0
 RENDER_SCALE = 2.5
 # 文本层字符数低于该值即视为扫描件，改用 OCR。
 MIN_TEXT_LAYER_CHARS = 40
-# 单个 OCR 引擎内部的算子线程数。批量时靠多进程并发摊开，单实例留 2 最划算
-# （实测：进程 8 + intra 2 ≈ 590ms/份，进程 12 + intra 1 ≈ 542ms/份，
-#   后者更快但更吃核；intra 2 在核数少的机器上退化更平滑）。
-# 单个 OCR 引擎内部的算子线程数。
-# 批量时靠多进程并发摊开，单实例留少量线程即可；但只处理一两个文件时，
-# 进程数远小于核数，此时必须让单个实例吃满多核，否则浪费 CPU。
-# 实测单份扫描件（A4@180dpi）：1 线程 3.3s / 2 线程 2.2s / 4 线程 1.7s / 8 线程 1.3s。
+# 单个 OCR 引擎的算子线程数，由 batch.convert_many 按「核数 / 并发进程数」动态设置。
+# 实测单份扫描件（A4@180dpi）：1 线程 3.3s / 4 线程 1.7s / 8 线程 1.3s / 15 线程 1.5s。
 OCR_INTRA_THREADS = 2
 _ocr_intra_threads = OCR_INTRA_THREADS
 
@@ -162,8 +157,6 @@ def _text_layer_tokens(page) -> List[Token]:
         if run:
             tokens.append(_merge(run))
 
-    # 同一行内被大间隔切开的碎片，若能落进同一行且不属于任何标签，仍按词序保留，
-    # 由上层的取值逻辑按标签边界筛选。
     return [token for token in tokens if token.text]
 
 
