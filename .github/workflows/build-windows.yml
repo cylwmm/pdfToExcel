@@ -187,7 +187,9 @@ jobs:
           # 直接发布 exe 本身：Chrome 会拦截「zip 里套一个未签名 exe」，
           # 直接下载 exe 只是普通的危险文件提示，点「保留」即可，步骤更少。
           Copy-Item $exe "dist/shengyujintie-huidan-extractor-windows.exe" -Force
-          Copy-Item "使用说明_Windows.md" "dist/使用说明_Windows.md" -Force
+          # Release 资产名对非 ASCII 支持不稳（中文会被剥离，实测变成 _Windows.md），
+          # 所以发布时用 ASCII 名；zip 里仍保留中文名，用户解压看到的是中文。
+          Copy-Item "使用说明_Windows.md" "dist/Windows-README.md" -Force
           # 同时提供一个 zip，方便习惯压缩包的场景
           New-Item -ItemType Directory -Force -Path pkg | Out-Null
           Copy-Item $exe pkg/ -Force
@@ -209,11 +211,16 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
+          # 正文优先取 RELEASE_<tag>.md；没有就用下面的模板
+          body_path: ${{ hashFiles(format('RELEASE_{0}.md', github.ref_name)) != '' && format('RELEASE_{0}.md', github.ref_name) || '' }}
+          body: |
+            下载 `shengyujintie-huidan-extractor-windows.exe` 直接双击运行，
+            不需要安装 Python，不联网。首次启动约 3~5 秒。
           # 优先发 exe 本体：Chrome 拦截的是「zip 里套未签名 exe」，
           # 直接给 exe 只需点一次「保留」。zip 也一并提供备用。
           files: |
             dist/shengyujintie-huidan-extractor-windows.exe
             dist/shengyujintie-huidan-extractor-windows.zip
             dist/SHA256.txt
-            dist/使用说明_Windows.md
+            dist/Windows-README.md
           fail_on_unmatched_files: false
