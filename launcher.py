@@ -14,12 +14,11 @@
 
 from __future__ import annotations
 
+# 只导入启动路径必需的模块。zipfile / tempfile / shutil 只在「首次解包」时
+# 用到，延迟到那时再 import —— 启动器每次启动都要被 PyInstaller 解包运行，
+# 少 1 秒导入就少 1 秒等待（实测这几个模块合起来约 1 秒）。
 import os
-import shutil
-import subprocess
 import sys
-import tempfile
-import zipfile
 from pathlib import Path
 
 APP_NAME = "生育津贴回执提取"
@@ -95,6 +94,10 @@ def _extract(exe: Path, start: int, length: int, dest: Path) -> None:
     zipfile 默认不恢复 Unix 权限位，可执行文件会丢掉 +x，
     这里解压后统一补上可执行权限（Windows 上该操作是空转）。
     """
+    import shutil
+    import tempfile
+    import zipfile
+
     dest.parent.mkdir(parents=True, exist_ok=True)
     staging = Path(tempfile.mkdtemp(prefix=f"{APP_NAME}_", dir=str(dest.parent)))
     try:
@@ -150,6 +153,8 @@ def _launch(target: Path) -> int:
     if not args and hasattr(os, "execv"):
         os.execv(str(target), [str(target)])  # 进程被替换，不会返回
         return 0
+    import subprocess
+
     return subprocess.call([str(target), *args])
 
 
@@ -160,6 +165,8 @@ def _warm_up(target: Path) -> None:
     （实测 macOS 上这一步要 15~36 秒，第二次起 1.7 秒）。把这笔开销挪到
     「首次安装」阶段，用户真正用时就是热的。
     """
+    import subprocess
+
     try:
         subprocess.run([str(target), "--warmup"], timeout=180,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
