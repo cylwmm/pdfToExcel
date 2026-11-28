@@ -98,8 +98,33 @@ jobs:
           $second = $sw2.Elapsed.TotalSeconds
           Write-Host ("二次耗时：{0:N1} 秒  退出码：{1}" -f $second, $c2.ExitCode)
           if ($c2.ExitCode -ne 0) { throw "二次转换失败" }
-          if ($second -ge $first) { Write-Host "警告：二次启动未加速，解包复用可能失效" }
-          # 性能护栏：单份转换（含启动）超过 20 秒说明退回到每启动都解包的老方案
+
+          Write-Host "=== 三次转换（确认稳定）==="
+          $sw3 = [Diagnostics.Stopwatch]::StartNew()
+          $null = Start-Process -FilePath $exe `
+                    -ArgumentList @($sample, "-o", (Join-Path $PWD "out")) `
+                    -NoNewWindow -Wait -PassThru
+          $sw3.Stop()
+          $third = $sw3.Elapsed.TotalSeconds
+          Write-Host ("三次耗时：{0:N1} 秒" -f $third)
+
+          # ---- 性能报告 ----
+          Write-Host ""
+          Write-Host "=============================================="
+          Write-Host "  Windows 上的真实性能"
+          Write-Host "=============================================="
+          Write-Host ("  首次启动（解包 + 预热）: {0,6:N1} 秒" -f $first)
+          Write-Host ("  二次启动（热）         : {0,6:N1} 秒" -f $second)
+          Write-Host ("  三次启动（热）         : {0,6:N1} 秒" -f $third)
+          Write-Host ("  解包后单份转换         : {0,6:N1} 秒" -f $second)
+          Write-Host "  对照（旧 --onefile 方案）: 约 16.5 秒/次"
+          Write-Host "=============================================="
+          Write-Host ""
+
+          if ($second -ge $first -and $first -gt 1) {
+            Write-Host "警告：二次启动未加速，解包复用可能失效"
+          }
+          # 性能护栏：热启动超过 20 秒说明退化成「每次启动都解包」
           if ($second -gt 20) { throw "性能回退：二次启动 $second 秒，可能又变成每次解包" }
 
           $count = (Get-ChildItem out -Filter *.xlsx).Count
@@ -108,6 +133,17 @@ jobs:
 
           $xlsx = Get-ChildItem out -Filter *.xlsx | Select-Object -First 1
           Write-Host "输出文件：$($xlsx.Name)  大小：$($xlsx.Length) 字节"
+
+          @(
+            "first_start_seconds=$([math]::Round($first,2))"
+            "second_start_seconds=$([math]::Round($second,2))"
+            "third_start_seconds=$([math]::Round($third,2))"
+            "xlsx_count=$count"
+            "xlsx_size_bytes=$($xlsx.Length)"
+            "python=$((python --version) -join ' ')"
+            "os=$([System.Environment]::OSVersion.VersionString)"
+          ) | Set-Content -Path "perf-report.txt" -Encoding utf8
+          Write-Host "性能数据已写入 perf-report.txt" 
 
       - name: 整理分发包
         shell: pwsh
@@ -126,7 +162,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: 生育津贴回执提取-windows
-          path: dist/shengyujintie-huidan-extractor-windows.zip
+          path: |
+            dist/shengyujintie-huidan-extractor-windows.zip
+            perf-report.txt
           retention-days: 30
 
       - name: 打 tag 时附到 Release
