@@ -68,17 +68,20 @@ jobs:
           # --windowed 是 GUI 子系统程序：用 & 调用时 PowerShell 不等待，
           # $LASTEXITCODE 也是空的。必须 Start-Process + 自己等，并带超时——
           # -Wait 在这种程序上偶发不返回（进程树里还有 spawn 的子进程）。
+          # PowerShell 函数会把所有未捕获的输出都当作返回值，
+          # 因此内部调用一律 Out-Null / Write-Host，确保返回值类型干净。
           function Invoke-WithTimeout {
             param([string]$FilePath, [string[]]$Arguments, [int]$TimeoutSec)
             $proc = Start-Process -FilePath $FilePath -ArgumentList $Arguments -PassThru
             if (-not $proc.WaitForExit($TimeoutSec * 1000)) {
               Write-Host ("超时 {0} 秒，强制结束 pid={1}" -f $TimeoutSec, $proc.Id)
               Write-Host "--- 超时时的进程列表（定位谁没退出）---"
-              Get-CimInstance Win32_Process |
+              $dump = Get-CimInstance Win32_Process |
                 Where-Object { $_.Name -like "*生育津贴*" -or $_.Name -like "*python*" } |
                 Select-Object ProcessId, ParentProcessId, Name, CommandLine |
-                Format-Table -AutoSize | Out-String -Width 300 | Write-Host
-              try { $proc.Kill($true) } catch { }
+                Format-Table -AutoSize | Out-String -Width 300
+              Write-Host $dump
+              try { $proc.Kill($true) | Out-Null } catch { }
               throw "超时（$TimeoutSec 秒）：$FilePath $($Arguments -join ' ')"
             }
             return $proc
@@ -116,6 +119,15 @@ jobs:
             $secs = $sw.Elapsed.TotalSeconds
             Write-Host ("{0} 耗时：{1:N1} 秒  退出码：{2}" -f $Label, $secs, $proc.ExitCode)
             if ($proc.ExitCode -ne 0) { throw "$Label 失败，退出码 $($proc.ExitCode)" }
+
+            # 每次都要真的产出文件。输出是固定文件名（同名直接覆盖），
+            # 所以不能靠最后统计个数判断。
+            $produced = Join-Path $OutDir "汇总.xlsx"
+            if (-not (Test-Path $produced)) { throw "$Label 没有生成 $produced" }
+            $size = (Get-Item $produced).Length
+            # xlsx 是 zip，正常至少几 KB；几十字节说明写坏了
+            if ($size -lt 2048) { throw "$Label 生成的 xlsx 过小（$size 字节），可能写入失败" }
+            Write-Host ("  产物：汇总.xlsx  {0:N0} 字节" -f $size)
             return $secs
           }
 
@@ -143,8 +155,10 @@ jobs:
           # 性能护栏：热启动超过 20 秒说明退化成「每次启动都解包」
           if ($second -gt 20) { throw "性能回退：二次启动 $second 秒，可能又变成每次解包" }
 
+          # 三次转换都写同一个文件名，后一次覆盖前一次，所以最终只有 1 个文件。
+          # 「每次是否真的产出」已经在 Run-OneConversion 里逐步校验过了。
           $count = (Get-ChildItem out -Filter *.xlsx).Count
-          Write-Host "生成 xlsx 数量：$count（预期 2：两次转换各一个）"
+          Write-Host "最终 xlsx 数量：$count（三次转换覆盖同一文件，预期 1）"
           if ($count -lt 1) { throw "没有生成 xlsx" }
 
           $xlsx = Get-ChildItem out -Filter *.xlsx | Select-Object -First 1
