@@ -46,6 +46,10 @@ def build_onedir() -> Path:
     run([
         sys.executable, "-m", "PyInstaller",
         "--noconfirm", "--clean", "--onedir", "--windowed",
+        # UPX 压缩过的 DLL 常被 Windows 杀软/系统拦下，表现为
+        # "failed to start embedded python interpreter"。CI runner 预装了 UPX，
+        # PyInstaller 会自动启用，因此必须显式关掉。
+        "--noupx",
         "--name", inner,
         "--collect-all", "rapidocr_onnxruntime",
         "--collect-all", "onnxruntime",
@@ -86,6 +90,7 @@ def build_launcher() -> Path:
     run([
         sys.executable, "-m", "PyInstaller",
         "--noconfirm", "--clean", "--onefile", "--windowed",
+        "--noupx",  # 同上：启动器本身也不能被 UPX 压缩
         "--name", f"{APP_NAME}_launcher",
         "--distpath", str(DIST / "_launcher"),
         "--workpath", str(WORK / "launcher"),

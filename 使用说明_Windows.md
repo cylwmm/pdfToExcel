@@ -273,8 +273,42 @@ SELFTEST PASS
 
 ## 六、常见问题
 
+**Q：提示 "failed to start embedded python interpreter"？**
+
+这是 PyInstaller 打包器的引导程序（bootloader）在报错 —— 此时程序自己的代码**还没开始运行**，所以界面不会出现、日志里也不会有记录。
+
+按可能性从高到低排查：
+
+1. **杀毒软件拦截了 DLL**（最常见）
+   360 / 火绒 / 企业杀软 / Windows Defender 的"受控文件夹访问"可能把解包出来的
+   `python312.dll`、`vcruntime140.dll` 隔离了。
+   → 把 `%LOCALAPPDATA%\ShengYuHuiZhi` 整个目录加入杀软白名单，删掉该目录后重新运行。
+
+2. **所在目录没有写权限**
+   程序要往 `%LOCALAPPDATA%\ShengYuHuiZhi\<版本>\` 解包。如果是受限账户、
+   或 `%LOCALAPPDATA%` 被重定向到无权限位置，会失败。
+   → 在 cmd 里执行 `echo %LOCALAPPDATA%` 确认路径可写。
+
+3. **缺少 Visual C++ 运行库**
+   PyInstaller 6.x 一般自带，但精简系统/Server 版可能缺。
+   → 装一次 [Microsoft Visual C++ 2015-2022 可再发行包](https://aka.ms/vs/17/release/vc_redist.x64.exe)。
+
+4. **系统是 ARM 版 Windows**
+   当前发布的是 x64 程序。ARM64 版 Windows 需要 x64 模拟层，部分精简镜像没有。
+   → 在 `系统信息` 里确认处理器架构。
+
+5. **压缩包被不完整下载/解压**
+   → 用 Release 里附带的 `SHA256.txt` 核对：`Get-FileHash .exe -Algorithm SHA256`
+
+**如果以上都排除了**，请把这几项发出来，能直接定位：
+- Windows 版本（`winver`）
+- CPU 架构（`系统信息` → 系统类型）
+- 杀软名称与版本
+- `%LOCALAPPDATA%\ShengYuHuiZhi` 下有没有残留目录
+
 **Q：双击没反应 / 闪退？**
-A：先确认是不是被杀毒软件拦了。用源码方式运行时可以在 cmd 里执行 `python main.py`，报错会显示出来。
+A：先看 `%LOCALAPPDATA%\ShengYuHuiZhi\launcher.log`（新版会记录解包与启动过程）。
+没有这个文件说明连 bootloader 都没跑起来，按上一条排查。
 
 **Q：提取出来很多格子是空的？**
 A：先看原件那一项是不是被打码/涂黑了。样例 PDF 里身份证号、姓名、计发基数、各月金额都被黑色涂抹，像素里没有那些数字，程序**不会编造**，只填空着可见的部分。用未脱敏的原件即可取全。

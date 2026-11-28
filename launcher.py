@@ -19,29 +19,66 @@ from __future__ import annotations
 # 少 1 秒导入就少 1 秒等待（实测这几个模块合起来约 1 秒）。
 import os
 import sys
+import time
 from pathlib import Path
 
 APP_NAME = "生育津贴回执提取"
+# 解包目录用纯 ASCII 名。中文路径在部分 Windows 环境下会让
+# PyInstaller bootloader 找不到自己的 DLL，报
+# "failed to start embedded python interpreter"。
+DIR_NAME = "ShengYuHuiZhi"
 # 版本号变化时强制重新解包（升级后不会用到旧文件）
-APP_VERSION = "1.1.2"
+APP_VERSION = "1.1.3"
 # 尾部结构（从后往前）：zip 负载 | PAYLOAD_MARKER | 8 字节长度 | PAYLOAD_TRAILER
 # 这样只需读文件末尾十几个字节就能定位负载，不必扫描整个 zip。
 PAYLOAD_MARKER = b"SEPAYLOAD_V1\x00"
 PAYLOAD_TRAILER = b"SEEND_V1"
 
 
-def _say(text: str) -> None:
-    """安全输出：Windows 控制台可能是 cp1252，直接 print 中文会抛异常。"""
-    stream = sys.stderr
-    encoding = getattr(stream, "encoding", None) or "ascii"
+def _log_path() -> Path:
+    """诊断日志位置。--windowed 程序没有控制台，出错时只靠这个文件。"""
+    base = os.environ.get("LOCALAPPDATA")
+    root = Path(base) if base else Path.home() / ".local" / "share"
+    return root / DIR_NAME / "launcher.log"
+
+
+def _say(text: str, *, fatal: bool = False) -> None:
+    """安全输出 + 写日志 + （致命时）弹窗。
+
+    --windowed 打包的程序没有控制台，stderr 等于丢弃。用户以前只能看到
+    "failed to start embedded python interpreter" 这种来自 bootloader 的
+    一句话，无法定位。现在把我们的诊断写进 launcher.log，致命错误再弹窗。
+    """
     try:
-        print(text, file=stream, flush=True)
-    except UnicodeEncodeError:
+        path = _log_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        stamp = time.strftime("%Y-%m-%d %H:%M:%S")
+        with path.open("a", encoding="utf-8") as fh:
+            fh.write(f"[{stamp}] {'FATAL ' if fatal else ''}{text}\n")
+    except Exception:  # noqa: BLE001 - 写日志失败不能影响主流程
+        pass
+
+    stream = sys.stderr
+    if stream is not None:
         try:
-            print(text.encode(encoding, "replace").decode(encoding, "replace"),
-                  file=stream, flush=True)
-        except Exception:  # noqa: BLE001 - 连降级都失败就放弃，别影响主流程
+            print(text, file=stream, flush=True)
+        except Exception:  # noqa: BLE001
             pass
+
+    if fatal:
+        _alert(text)
+
+
+def _alert(text: str) -> None:
+    """致命错误时弹窗 —— 双击启动时用户没有控制台，只能靠它。"""
+    detail = f"{text}\n\n诊断日志：{_log_path()}"
+    try:
+        import ctypes
+
+        # MB_ICONERROR | MB_SETFOREGROUND
+        ctypes.windll.user32.MessageBoxW(None, detail, APP_NAME, 0x10 | 0x10000)  # type: ignore[attr-defined]
+    except Exception:  # noqa: BLE001 - 非 Windows 或无 GUI 环境
+        pass
 
 
 def _app_dir(payload_sig: str = "") -> Path:
@@ -54,7 +91,7 @@ def _app_dir(payload_sig: str = "") -> Path:
     base = os.environ.get("LOCALAPPDATA")
     root = Path(base) if base else Path.home() / ".local" / "share"
     tag = f"{APP_VERSION}-{payload_sig}" if payload_sig else APP_VERSION
-    return root / APP_NAME / tag
+    return root / DIR_NAME / tag
 
 
 def _payload_path() -> Path:
@@ -202,13 +239,13 @@ def main() -> int:
 
     if not _ready(dest):
         if found is None:
-            _say("启动器内部缺少压缩包，请重新下载程序。")
+            _say("启动器内部缺少压缩包，请重新下载程序。", fatal=True)
             return 1
         start, length = found
         try:
             _extract(exe, start, length, dest)
         except Exception as exc:  # noqa: BLE001
-            _say(f"解包失败：{exc}")
+            _say(f"解包失败：{exc}", fatal=True)
             return 1
         target = _find_target(dest)
         if target is not None:
@@ -216,7 +253,7 @@ def main() -> int:
 
     target = _find_target(dest)
     if target is None:
-        _say(f"解包后找不到程序：{dest}")
+        _say(f"解包后找不到程序：{dest}", fatal=True)
         return 1
     return _launch(target)
 
