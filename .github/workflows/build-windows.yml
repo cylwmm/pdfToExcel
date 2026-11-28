@@ -81,9 +81,14 @@ jobs:
                 Select-Object ProcessId, ParentProcessId, Name, CommandLine |
                 Format-Table -AutoSize | Out-String -Width 300
               Write-Host $dump
-              try { $proc.Kill($true) | Out-Null } catch { }
+              # Kill($true) 只在 .NET Core 3.0+ 可用（PowerShell 7 没问题）；
+              # 5.1 上退化为 Kill()，只杀主进程。
+              try { $proc.Kill($true) | Out-Null } catch { try { $proc.Kill() | Out-Null } catch { } }
               throw "超时（$TimeoutSec 秒）：$FilePath $($Arguments -join ' ')"
             }
+            # WaitForExit(毫秒) 返回 true 后，标准库文档要求再调一次无参
+            # WaitForExit()，否则异步输出流可能还没刷新完，ExitCode 不可靠。
+            $proc.WaitForExit()
             return $proc
           }
 
