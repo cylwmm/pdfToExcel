@@ -85,8 +85,28 @@ def _run_cli(argv: list[str]) -> int:
     return 0 if ok else 1
 
 
+def _warm_up() -> int:
+    """预热：加载 OCR 引擎与常用模块，让后续启动不用再付首次加载开销。
+
+    由自解压启动器在解包后自动调用一次，也可手动执行。
+    """
+    from console import emit
+
+    try:
+        import extractor
+
+        extractor._get_ocr_engine()
+        emit("warmup OK")
+        return 0
+    except Exception as exc:  # noqa: BLE001 - 预热失败不该阻塞用户
+        emit(f"warmup skipped: {type(exc).__name__}: {exc}")
+        return 0
+
+
 def main() -> int:
     multiprocessing.freeze_support()  # Windows / PyInstaller 打包后必须
+    if len(sys.argv) > 1 and sys.argv[1] == "--warmup":
+        return _warm_up()
     if len(sys.argv) > 1 and sys.argv[1] == "--selftest":
         import selftest
 

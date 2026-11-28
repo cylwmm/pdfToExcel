@@ -139,6 +139,21 @@ def _launch(target: Path) -> int:
     return subprocess.call([str(target), *args])
 
 
+def _warm_up(target: Path) -> None:
+    """解包后立刻跑一次轻量初始化。
+
+    全新目录里的可执行文件第一次被 exec 时，操作系统要做额外验证并建立页缓存
+    （实测 macOS 上这一步要 15~36 秒，第二次起 1.7 秒）。把这笔开销挪到
+    「首次安装」阶段，用户真正用时就是热的。
+    """
+    try:
+        subprocess.run([str(target), "--warmup"], timeout=180,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except Exception:  # noqa: BLE001 - 预热失败不影响主流程
+        pass
+
+
 def main() -> int:
     exe = _payload_path()
     dest = _app_dir()
@@ -154,6 +169,9 @@ def main() -> int:
         except Exception as exc:  # noqa: BLE001
             print(f"解包失败：{exc}", file=sys.stderr)
             return 1
+        target = _find_target(dest)
+        if target is not None:
+            _warm_up(target)
 
     target = _find_target(dest)
     if target is None:
