@@ -200,28 +200,38 @@ def _check_window():
 def _check_multiprocess(target: Path):
     """单份转换（主进程内），验证各依赖能协同工作。"""
     try:
-        from batch import _convert_one
+        from batch import convert_many
 
         with tempfile.TemporaryDirectory() as tmp:
-            raw = _convert_one(str(target), tmp, False)
-            status, message = raw[1], raw[2]
-            produced = list(Path(tmp).glob("*.xlsx"))
-        level = _PASS if (status == "ok" and produced) else _FAIL
-        return level, f"{status}: {message}"
+            out = Path(tmp) / "汇总.xlsx"
+            results = convert_many([target], out, workers=1, use_processes=False)
+            # 必须在 with 块内判断：退出后临时目录已被删除
+            existed = out.is_file()
+            detail = results[0].message if results else "no result"
+        ok = len(results) == 1 and results[0].status == "ok" and existed
+        return (_PASS if ok else _FAIL), f"{detail}, xlsx={existed}"
     except Exception as exc:  # noqa: BLE001
         return _FAIL, _trace(exc)
 
 
 def _check_pool(target: Path):
-    """进程池路径：冻结后 spawn 子进程要能独立导入模块。"""
+    """进程池路径：冻结后 spawn 子进程要能独立导入模块。
+
+    注意目标必须是**文件路径**（汇总到一个 Excel），不能传目录。
+    """
     try:
         from batch import convert_many
 
         with tempfile.TemporaryDirectory() as tmp:
-            results = convert_many([target], Path(tmp), workers=2)
-            produced = list(Path(tmp).glob("*.xlsx"))
-        ok = len(results) == 1 and results[0].status == "ok" and bool(produced)
-        return (_PASS if ok else _FAIL), f"{len(results)} results, {len(produced)} files"
+            out = Path(tmp) / "汇总.xlsx"
+            results = convert_many([target], out, workers=2)
+            rows = 0
+            if out.is_file():
+                from openpyxl import load_workbook
+
+                rows = load_workbook(out).active.max_row - 1
+            ok = (len(results) == 1 and results[0].status == "ok" and rows == 1)
+        return (_PASS if ok else _FAIL), f"{len(results)} results, rows={rows}"
     except Exception as exc:  # noqa: BLE001
         return _FAIL, _trace(exc)
 
