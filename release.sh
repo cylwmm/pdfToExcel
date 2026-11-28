@@ -129,5 +129,7 @@ fi
 echo "=== 完成 ==="
 [ -n "${TAG:-}" ] && echo "tag: $TAG"
 echo "构建在 GitHub Actions 里跑（约 2 分钟），完成后自动挂到 Release。"
-echo "查看：${clean_url}/actions"
-echo "下载：${clean_url}/releases"
+# 去掉 .git 后缀，否则链接打不开
+web_url="${clean_url%.git}"
+echo "查看构建：${web_url}/actions"
+echo "下载成品：${web_url}/releases"
