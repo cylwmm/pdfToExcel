@@ -24,7 +24,7 @@
 
 https://github.com/cylwmm/pdfToExcel/releases/download/v1.0.0/shengyujintie-huidan-extractor-windows.zip
 
-（约 113 MB。已在 Windows 上构建并验证：`PE32+ executable (GUI) x86-64`。）
+（约 113 MB。已在 Windows 上构建并验证：`PE32+ executable (GUI) x86-64`，自检 9 项全部通过。）
 
 下载后解压，得到两个文件：
 

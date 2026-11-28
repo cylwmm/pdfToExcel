@@ -266,6 +266,19 @@ CI 在产物上传前自动验证了：
 
 直接拿去 Windows 双击即可，无需安装 Python。
 
+### 打 tag 自动发布
+
+推送 `v*` 形式的 tag 会触发完整流水线：构建 → 自检 → 真实转换 →
+上传 artifact → **自动挂到对应 Release**。
+
+```bash
+git tag -a v1.0.1 -m "..." && git push origin v1.0.1
+```
+
+注意工作流必须声明 `permissions: contents: write`，否则默认的
+`GITHUB_TOKEN` 是只读的，创建 Release 会报
+`Resource not accessible by integration`。
+
 ### 打包时踩过的三个坑（都已修）
 
 | 现象 | 根因 | 修复 |
