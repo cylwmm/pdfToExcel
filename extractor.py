@@ -35,9 +35,17 @@ _ocr_intra_threads = OCR_INTRA_THREADS
 
 
 def set_ocr_parallelism(intra_threads: int) -> None:
-    """按批大小调整单引擎线程数（须在创建引擎之前调用）。"""
+    """按批大小调整单引擎线程数。
+
+    线程数在建引擎时固定，改设置必须让已缓存的引擎失效，
+    否则「先跑过批量（2 线程）再跑单份」会一直沿用旧线程数。
+    """
     global _ocr_intra_threads
-    _ocr_intra_threads = max(1, int(intra_threads))
+    intra_threads = max(1, int(intra_threads))
+    if intra_threads == _ocr_intra_threads:
+        return
+    _ocr_intra_threads = intra_threads
+    _engine_local.engine = None  # 丢弃旧引擎，下次按新线程数重建
 
 # 基础信息字段：(Excel 中的字段名, 可匹配的标签写法；均为去标点归一化后的形式)
 BASIC_FIELDS: Sequence[Tuple[str, Tuple[str, ...]]] = (

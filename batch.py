@@ -174,10 +174,15 @@ def convert_many(
 
     remaining = len(scan_paths)
     processes = min(max(1, workers), remaining) if remaining else 0
-    # 单引擎线程数 = 总核数 / 并发进程数：既不让小批量浪费核，
-    # 也不让大批量时多个进程抢同一批核（实测抢核会让单件从 550ms 涨到 1400ms）。
+    # 单引擎线程数 = 总核数 / 并发进程数。实测单份扫描件在 8~12 线程最快
+    # （1 线程 3480ms / 4 线程 1693ms / 8 线程 1409ms / 12 线程 1321ms /
+    #   15 线程 1463ms —— 超过 12 个线程反而因调度开销变慢）。
+    # 大批量时进程已占满核数，单实例只留少量线程，避免抢核。
     cores = os.cpu_count() or 4
-    intra = max(1, cores // max(1, processes)) if processes else max(1, cores - 1)
+    if processes > 1:
+        intra = max(1, cores // processes)
+    else:
+        intra = min(12, max(2, cores - 1))
     extractor.set_ocr_parallelism(intra)
     if processes > 1 and use_processes:
         unprocessed = _run_pool(scan_paths, str(output_dir), processes, emit, report,
