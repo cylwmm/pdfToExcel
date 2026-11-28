@@ -245,7 +245,7 @@ multiproc / processpool，最后一行 `SELFTEST PASS` 才算通过。
 
 在 GitHub Actions（windows-2025, Python 3.12）上构建，可直接下载：
 
-https://github.com/cylwmm/pdfToExcel/releases/download/v1.0.0/shengyujintie-huidan-extractor-windows.zip
+https://github.com/cylwmm/pdfToExcel/releases/download/v1.0.1/shengyujintie-huidan-extractor-windows.zip
 
 解压后得到 `生育津贴回执提取.exe`（119 MB）+ `使用说明_Windows.md`。
 
@@ -253,7 +253,7 @@ https://github.com/cylwmm/pdfToExcel/releases/download/v1.0.0/shengyujintie-huid
 PE32+ executable (GUI) x86-64, for MS Windows
 ```
 
-发布页：https://github.com/cylwmm/pdfToExcel/releases/tag/v1.0.0
+发布页：https://github.com/cylwmm/pdfToExcel/releases/tag/v1.0.1
 
 CI 在产物上传前自动验证了：
 

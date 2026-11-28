@@ -22,9 +22,12 @@
 
 **不用自己打包，直接下载成品：**
 
-https://github.com/cylwmm/pdfToExcel/releases/download/v1.0.0/shengyujintie-huidan-extractor-windows.zip
+https://github.com/cylwmm/pdfToExcel/releases/download/v1.0.1/shengyujintie-huidan-extractor-windows.zip
 
 （约 113 MB。已在 Windows 上构建并验证：`PE32+ executable (GUI) x86-64`，自检 9 项全部通过。）
+
+窗口可以随意缩放：**窗口较矮时整页可滚动**（鼠标滚轮或右侧滚动条），
+「开始转换」按钮不会被挤出可视区。
 
 下载后解压，得到两个文件：
 
@@ -36,7 +39,7 @@ https://github.com/cylwmm/pdfToExcel/releases/download/v1.0.0/shengyujintie-huid
 把 **`生育津贴回执提取.exe`** 复制到 Windows 任意位置（例如 `D:\工具\`）双击即可。
 **不需要装 Python、不需要联网。**
 
-版本页面：https://github.com/cylwmm/pdfToExcel/releases/tag/v1.0.0
+版本页面：https://github.com/cylwmm/pdfToExcel/releases/tag/v1.0.1
 
 如果你想自己重新构建，产物同样是**一个 exe 文件**：
 
