@@ -28,7 +28,7 @@ APP_NAME = "生育津贴回执提取"
 # "failed to start embedded python interpreter"。
 DIR_NAME = "ShengYuHuiZhi"
 # 版本号变化时强制重新解包（升级后不会用到旧文件）
-APP_VERSION = "1.1.3"
+APP_VERSION = "1.1.4"
 # 尾部结构（从后往前）：zip 负载 | PAYLOAD_MARKER | 8 字节长度 | PAYLOAD_TRAILER
 # 这样只需读文件末尾十几个字节就能定位负载，不必扫描整个 zip。
 PAYLOAD_MARKER = b"SEPAYLOAD_V1\x00"
@@ -139,7 +139,9 @@ def _extract(exe: Path, start: int, length: int, dest: Path) -> None:
     import zipfile
 
     dest.parent.mkdir(parents=True, exist_ok=True)
-    staging = Path(tempfile.mkdtemp(prefix=f"{APP_NAME}_", dir=str(dest.parent)))
+    # 临时目录名也用 ASCII：mkdtemp 会在父目录下建同名目录，
+    # 中文名在非 UTF-8 代码页下可能建失败或导致解包后找不到文件。
+    staging = Path(tempfile.mkdtemp(prefix=f"{DIR_NAME}_", dir=str(dest.parent)))
     try:
         with exe.open("rb") as fh:
             fh.seek(start)
@@ -180,7 +182,23 @@ def _find_target(dest: Path) -> Path | None:
 
 
 def _ready(dest: Path) -> bool:
-    return _find_target(dest) is not None
+    """解包是否完整可用。
+
+    不能只看主程序 exe 是否存在：如果上次解包被中断、或被杀软删掉了
+    `_internal` 里的 DLL，exe 还在但启动时会报
+    "failed to start embedded python interpreter"。
+    所以额外要求 _internal 目录存在且非空。
+    """
+    if _find_target(dest) is None:
+        return False
+    internal = dest / "_internal"
+    if not internal.is_dir():
+        return False
+    try:
+        next(internal.iterdir())  # 空目录视为不完整
+    except (StopIteration, OSError):
+        return False
+    return True
 
 
 def _launch(target: Path) -> int:
