@@ -31,6 +31,20 @@ PAYLOAD_MARKER = b"SEPAYLOAD_V1\x00"
 PAYLOAD_TRAILER = b"SEEND_V1"
 
 
+def _say(text: str) -> None:
+    """安全输出：Windows 控制台可能是 cp1252，直接 print 中文会抛异常。"""
+    stream = sys.stderr
+    encoding = getattr(stream, "encoding", None) or "ascii"
+    try:
+        print(text, file=stream, flush=True)
+    except UnicodeEncodeError:
+        try:
+            print(text.encode(encoding, "replace").decode(encoding, "replace"),
+                  file=stream, flush=True)
+        except Exception:  # noqa: BLE001 - 连降级都失败就放弃，别影响主流程
+            pass
+
+
 def _app_dir() -> Path:
     """解包目标目录。Windows 用 LOCALAPPDATA，其他平台退回 HOME。"""
     base = os.environ.get("LOCALAPPDATA")
@@ -161,13 +175,13 @@ def main() -> int:
     if not _ready(dest):
         found = _find_payload(exe)
         if found is None:
-            print("启动器内部缺少压缩包，请重新下载程序。", file=sys.stderr)
+            _say("启动器内部缺少压缩包，请重新下载程序。")
             return 1
         start, length = found
         try:
             _extract(exe, start, length, dest)
         except Exception as exc:  # noqa: BLE001
-            print(f"解包失败：{exc}", file=sys.stderr)
+            _say(f"解包失败：{exc}")
             return 1
         target = _find_target(dest)
         if target is not None:
@@ -175,7 +189,7 @@ def main() -> int:
 
     target = _find_target(dest)
     if target is None:
-        print(f"解包后找不到程序：{dest}", file=sys.stderr)
+        _say(f"解包后找不到程序：{dest}")
         return 1
     return _launch(target)
 

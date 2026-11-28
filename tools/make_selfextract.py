@@ -24,13 +24,16 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+from console import emit  # noqa: E402  统一的安全输出（Windows cp1252 下也不会崩）
+
 APP_NAME = "生育津贴回执提取"
 DIST = ROOT / "dist"
 WORK = ROOT / "build"
 
 
 def run(cmd: list[str]) -> None:
-    print("+", " ".join(cmd), flush=True)
+    emit("+ " + " ".join(cmd))
     subprocess.run(cmd, cwd=ROOT, check=True)
 
 
@@ -105,13 +108,13 @@ def attach_payload(launcher: Path, app_dir: Path) -> Path:
     target = DIST / (f"{APP_NAME}.exe" if os.name == "nt" else APP_NAME)
 
     zip_path = WORK / "payload.zip"
-    print(f"压缩 {app_dir} …", flush=True)
+    emit(f"压缩 {app_dir} …")
     with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
         for path in sorted(app_dir.rglob("*")):
             if path.is_file():
                 archive.write(path, path.relative_to(app_dir))
     payload_size = zip_path.stat().st_size
-    print(f"压缩包：{payload_size / 1024 / 1024:.0f} MB", flush=True)
+    emit(f"压缩包：{payload_size / 1024 / 1024:.0f} MB")
 
     shutil.copy2(launcher, target)
     with target.open("ab") as dst, zip_path.open("rb") as src:
@@ -120,7 +123,7 @@ def attach_payload(launcher: Path, app_dir: Path) -> Path:
         dst.write(payload_size.to_bytes(8, "little"))
         dst.write(trailer)
     size_mb = target.stat().st_size / 1024 / 1024
-    print(f"\n完成：{target}  ({size_mb:.0f} MB)", flush=True)
+    emit(f"\n完成：{target}  ({size_mb:.0f} MB)")
     return target
 
 
@@ -133,8 +136,8 @@ def main() -> int:
     for extra in (DIST / APP_NAME, DIST / "_launcher", WORK / "launcher"):
         shutil.rmtree(extra, ignore_errors=True)
 
-    print("\n分发给用户的文件：", target, flush=True)
-    print("把说明文档一起放到 pkg/ 后压成 zip 即可。", flush=True)
+    emit(f"\n分发给用户的文件：{target}")
+    emit("把说明文档一起放到 pkg/ 后压成 zip 即可。")
     return 0
 
 
