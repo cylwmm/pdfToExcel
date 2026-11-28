@@ -28,7 +28,7 @@ APP_NAME = "生育津贴回执提取"
 # "failed to start embedded python interpreter"。
 DIR_NAME = "ShengYuHuiZhi"
 # 版本号变化时强制重新解包（升级后不会用到旧文件）
-APP_VERSION = "1.1.4"
+APP_VERSION = "1.1.5"
 # 尾部结构（从后往前）：zip 负载 | PAYLOAD_MARKER | 8 字节长度 | PAYLOAD_TRAILER
 # 这样只需读文件末尾十几个字节就能定位负载，不必扫描整个 zip。
 PAYLOAD_MARKER = b"SEPAYLOAD_V1\x00"
@@ -248,8 +248,80 @@ def _warm_up(target: Path) -> None:
         _say(f"预热跳过：{type(exc).__name__}")
 
 
+def _check_env() -> int:
+    """自检：把「为什么跑不起来」需要看的信息一次性列出来。
+
+    用户报 "failed to start embedded python interpreter" 时，我们的 Python
+    代码还没执行（那是 bootloader 报的），所以什么日志都没有。这条命令由
+    启动器执行（此时 bootloader 已成功），能打印出真正的环境状况。
+    """
+    import platform
+
+    exe = _payload_path()
+    found = _find_payload(exe)
+    sig = f"{found[1]:x}" if found else ""
+    dest = _app_dir(sig)
+    internal = dest / "_internal"
+    target = _find_target(dest)
+
+    lines = [
+        f"程序版本 : {APP_VERSION}",
+        f"系统     : {platform.system()} {platform.release()} ({platform.machine()})",
+        f"可执行   : {exe}",
+        f"解包目录 : {dest}",
+        "",
+        "--- 检查项 ---",
+    ]
+
+    def item(ok: bool, label: str, detail: str = "") -> None:
+        mark = "OK  " if ok else "FAIL"
+        lines.append(f"{mark} {label}{('  ' + detail) if detail else ''}")
+
+    item(found is not None, "exe 内含压缩包",
+         f"{found[1]:,} 字节" if found else "找不到，请重新下载")
+    item(dest.exists(), "解包目录存在")
+    item(internal.is_dir(), "_internal 目录")
+    if internal.is_dir():
+        try:
+            count = sum(1 for _ in internal.rglob("*"))
+        except OSError:
+            count = 0
+        item(count > 0, "  _internal 有文件", f"{count} 项")
+        # 关键运行库：Windows 上是 DLL，其他平台是 dylib/so
+        wanted = ("python3", "vcruntime", "msvcp", "libpython")
+        hits = [p.name for p in internal.iterdir()
+                if any(w in p.name.lower() for w in wanted)]
+        item(bool(hits), "  运行时库", ", ".join(sorted(hits)[:4]) or "未找到")
+    item(target is not None, "主程序可执行", target.name if target else "未找到")
+
+    # 写权限：解包失败最常见的原因之一
+    writable = True
+    try:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        probe = dest.parent / ".write_test"
+        probe.write_text("x", encoding="utf-8")
+        probe.unlink()
+    except OSError as exc:
+        writable = False
+        lines.append(f"     （{type(exc).__name__}）")
+    item(writable, "解包目录可写", str(dest.parent))
+
+    lines += ["", f"日志文件 : {_log_path()}"]
+    lines.append("")
+    lines.append("结论：" + ("环境正常，可以直接运行" if _ready(dest) else
+                            "解包不完整或环境受限，见上面 FAIL 项"))
+
+    text = "\n".join(lines)
+    _say(text)
+    # 没有控制台时（双击启动）用弹窗展示，并提示日志位置
+    _alert(text)
+    return 0 if _ready(dest) else 1
+
+
 def main() -> int:
     exe = _payload_path()
+    if sys.argv[1:2] == ["--check-env"]:
+        return _check_env()
     found = _find_payload(exe)
     # 用载荷长度+尾部标记做指纹，足以区分不同构建（不必读整包哈希）
     sig = f"{found[1]:x}" if found else ""

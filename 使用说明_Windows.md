@@ -273,6 +273,23 @@ SELFTEST PASS
 
 ## 六、常见问题
 
+**Q：程序跑不起来，怎么自查？**
+
+先执行这条命令（会弹窗显示结果，同时写入
+`%LOCALAPPDATA%\ShengYuHuiZhi\launcher.log`）：
+
+```cmd
+生育津贴回执提取.exe --check-env
+```
+
+它会逐项检查：exe 内的压缩包是否完整、解包目录是否存在、
+`_internal` 及其运行时库是否齐备、主程序是否可执行、目录是否可写。
+
+- 全部 `OK` → 环境正常，问题在别处
+- 有 `FAIL` → 按那一项处理。最常见的是杀软删了 `_internal` 里的文件：
+  把 `%LOCALAPPDATA%\ShengYuHuiZhi` 加入白名单，删掉该目录后重新运行
+  （程序会自动重新解包）
+
 **Q：提示 "failed to start embedded python interpreter"？**
 
 这是 PyInstaller 打包器的引导程序（bootloader）在报错 —— 此时程序自己的代码**还没开始运行**，所以界面不会出现、日志里也不会有记录。
