@@ -2,10 +2,18 @@
 # 一键推送：配好仓库地址后执行本脚本。
 # 用法：
 #   ./push.sh https://github.com/你的用户名/pdfToExcel.git
-#   GH_TOKEN=github_pat_xxx ./push.sh          # 用环境变量里的 token 免交互推送
+#   GH_TOKEN=xxx ./push.sh                     # 临时覆盖 .env 里的 token
 # 不传参数时，使用已配置的 origin。
+#
+# token 优先从环境变量取，其次读同目录的 .env（该文件已被 .gitignore 排除）。
 set -euo pipefail
 cd "$(dirname "$0")"
+
+if [ -z "${GH_TOKEN:-}" ] && [ -f .env ]; then
+    # 只取 GH_TOKEN= 那一行，不 source 整个文件，避免执行任意内容
+    GH_TOKEN="$(sed -n 's/^[[:space:]]*GH_TOKEN[[:space:]]*=[[:space:]]*//p' .env | head -1 | tr -d '\r')"
+    export GH_TOKEN
+fi
 
 if [ $# -ge 1 ]; then
     url="$1"

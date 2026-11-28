@@ -33,3 +33,8 @@ release/
 
 # 测试用的中间打包产物
 dist_of/
+
+# 本地凭据（含 GitHub token，禁止提交）
+.env
+.env.*
+!.env.example
