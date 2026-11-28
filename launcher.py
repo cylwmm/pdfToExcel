@@ -217,4 +217,10 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    # 必须最先调用：多进程 spawn 出来的子进程，其 sys.executable 指向本启动器。
+    # 不调 freeze_support() 的话，这些子进程会把本启动器重新跑一遍
+    # （解包 → 启动真实程序 → 再 spawn…），表现为转换步骤永远不结束。
+    import multiprocessing
+
+    multiprocessing.freeze_support()
     raise SystemExit(main())
