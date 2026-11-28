@@ -23,7 +23,7 @@ from pathlib import Path
 
 APP_NAME = "生育津贴回执提取"
 # 版本号变化时强制重新解包（升级后不会用到旧文件）
-APP_VERSION = "1.1.0"
+APP_VERSION = "1.1.2"
 # 尾部结构（从后往前）：zip 负载 | PAYLOAD_MARKER | 8 字节长度 | PAYLOAD_TRAILER
 # 这样只需读文件末尾十几个字节就能定位负载，不必扫描整个 zip。
 PAYLOAD_MARKER = b"SEPAYLOAD_V1\x00"
