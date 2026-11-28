@@ -31,17 +31,9 @@ echo [2/4] 安装依赖（首次需要几分钟，会下载约 100MB）...
 .venv\Scripts\python.exe -m pip install -q pyinstaller || goto :err
 
 echo [3/4] 打包中（约 2-5 分钟，请勿关闭窗口）...
-.venv\Scripts\python.exe -m PyInstaller ^
-    --noconfirm --clean --onefile --windowed ^
-    --name "生育津贴回执提取" ^
-    --collect-all rapidocr_onnxruntime ^
-    --collect-all onnxruntime ^
-    --collect-all pypdfium2 ^
-    --collect-all pypdfium2_raw ^
-    --hidden-import openpyxl ^
-    --hidden-import tkinterdnd2 ^
-    --hidden-import selftest ^
-    main.py || goto :err
+REM 自解压方案：--onedir 打真实程序，再把目录压成 zip 附在启动器末尾。
+REM 纯 --onefile 每次启动都解包 160MB，实测单份转换要多等 11 秒。
+.venv\Scripts\python.exe tools\make_selfextract.py || goto :err
 
 set "EXE=dist\生育津贴回执提取.exe"
 if not exist "%EXE%" (
@@ -51,10 +43,21 @@ if not exist "%EXE%" (
 
 echo.
 echo [4/4] 自检（会真的识别一次 PDF，约 30 秒）...
-"%EXE%" --selftest "test\同版式_合成样例_虚构数据.pdf"
-if errorlevel 1 (
-    echo.
-    echo 自检未通过，产物可能不可用，请把上面的输出发出来。
+REM 启动器是 --windowed 的 GUI 程序，从 cmd 运行时拿不到控制台输出，
+REM 因此以报告文件为准（--report 会把完整结论写进去）。
+set "REPORT=%TEMP%\selftest-report.txt"
+if exist "%REPORT%" del /q "%REPORT%" >nul 2>&1
+"%EXE%" --selftest "test\同版式_合成样例_虚构数据.pdf" --report "%REPORT%"
+if exist "%REPORT%" (
+    type "%REPORT%"
+    findstr /c:"SELFTEST PASS" "%REPORT%" >nul
+    if errorlevel 1 (
+        echo.
+        echo 自检未通过，产物可能不可用，请把上面的报告发出来。
+        goto :err
+    )
+) else (
+    echo 自检未生成报告，按失败处理。
     goto :err
 )
 

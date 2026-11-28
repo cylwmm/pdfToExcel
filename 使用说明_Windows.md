@@ -48,12 +48,13 @@ dist\生育津贴回执提取.exe
 ```
 
 1. 把这**一个 exe 文件**复制到任意位置（例如 `D:\工具\`）。
-2. **双击运行**。首次启动约 10～20 秒（单文件模式要把内置的运行时和 OCR 模型
-   解包到临时目录，属一次性开销），之后再次启动会快一些。
+2. **双击运行**。首次启动约 3～5 秒（此时把内置文件解包到
+   `%LOCALAPPDATA%\生育津贴回执提取\<版本>\`，一次性开销约 0.3 秒），
+   之后每次启动约 3 秒，**不会重复解包**。
 3. 不需要联网、不需要装 Python、不需要装 Office。
 
 > **只需拷这一个 exe。** 没有额外文件夹、没有 DLL 要一起带。
-> 想发给别人直接发这一个文件即可（约 70～100 MB）。
+> 想发给别人直接发这一个文件即可（约 92 MB）。
 
 ### 第一次运行会被 Windows 拦一下
 
@@ -148,15 +149,7 @@ python -m venv .venv
 .venv\Scripts\activate
 pip install -r requirements.txt
 pip install pyinstaller
-pyinstaller --noconfirm --clean --onefile --windowed ^
-    --name "生育津贴回执提取" ^
-    --collect-all rapidocr_onnxruntime ^
-    --collect-all onnxruntime ^
-    --collect-all pypdfium2 ^
-    --collect-all pypdfium2_raw ^
-    --hidden-import openpyxl ^
-    --hidden-import tkinterdnd2 ^
-    main.py
+python tools\make_selfextract.py
 ```
 
 几个参数为什么必须有：
@@ -168,7 +161,7 @@ pyinstaller --noconfirm --clean --onefile --windowed ^
 | `--collect-all pypdfium2(_raw)` | PDF 渲染的二进制库 |
 | `--hidden-import tkinterdnd2` | 拖放是动态导入的，静态分析扫不到 |
 | `--windowed` | 不弹黑色命令行窗口 |
-| `--onefile` | 打成一个 exe。首次启动会把运行时解包到临时目录，稍慢但只有一个文件，便于分发 |
+| 自解压方案 | 用 `--onedir` 打真实程序，再把目录压成 zip 附在启动器末尾。首次运行解包到 `%LOCALAPPDATA%`，之后复用 —— 比纯 `--onefile` 每次启动都解包快约 3 倍 |
 
 ### 源码直接运行（不打包）
 
