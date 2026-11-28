@@ -43,8 +43,9 @@ UI_FONT = "PingFang SC" if sys.platform == "darwin" else "Microsoft YaHei UI"
 MONO_FONT = "Menlo" if sys.platform == "darwin" else "Consolas"
 
 
-def default_output_dir() -> Path:
-    return Path.home() / "Desktop" / "生育津贴回执_excel"
+def default_output_file() -> Path:
+    """默认的汇总 Excel 路径：桌面。"""
+    return Path.home() / "Desktop" / "生育津贴回执汇总.xlsx"
 
 
 def format_size(num_bytes: int) -> str:
@@ -115,7 +116,7 @@ class App(_base_tk_class()):
 
         self.files: List[Path] = []
         self._sizes: Dict[str, int] = {}
-        self.output_dir = tk.StringVar(value=str(default_output_dir()))
+        self.output_file = tk.StringVar(value=str(default_output_file()))
         self.status_text = tk.StringVar(value="等待添加 PDF")
         self.summary_text = tk.StringVar(value="")
         self._events: "queue.Queue[tuple]" = queue.Queue()
@@ -125,6 +126,7 @@ class App(_base_tk_class()):
         self._last_progress: Optional[Progress] = None
         self._drop_ready = False
         self._alive = True
+        self._last_output: Optional[Path] = None
         self._list_height = LIST_MIN_HEIGHT
         self._sync_pending = False
 
@@ -258,11 +260,11 @@ class App(_base_tk_class()):
         # ---- 输出目录 ----
         out_row = ttk.Frame(outer)
         out_row.pack(fill="x")
-        ttk.Label(out_row, text="输出文件夹", style="Muted.TLabel").pack(side="left")
-        ttk.Entry(out_row, textvariable=self.output_dir).pack(
+        ttk.Label(out_row, text="输出 Excel", style="Muted.TLabel").pack(side="left")
+        ttk.Entry(out_row, textvariable=self.output_file).pack(
             side="left", fill="x", expand=True, padx=(10, 8)
         )
-        ttk.Button(out_row, text="选择…", command=self._choose_output).pack(side="left")
+        ttk.Button(out_row, text="另存为…", command=self._choose_output).pack(side="left")
 
         # ---- 进度 ----
         progress_row = ttk.Frame(outer)
@@ -510,12 +512,18 @@ class App(_base_tk_class()):
             self.tree.item(iid, tags=[self._stripe_tag(index), *tags])
 
     def _choose_output(self) -> None:
-        chosen = filedialog.askdirectory(title="选择 Excel 输出文件夹")
+        chosen = filedialog.asksaveasfilename(
+            title="保存汇总 Excel",
+            defaultextension=".xlsx",
+            initialfile=Path(self.output_file.get()).name,
+            filetypes=[("Excel 工作簿", "*.xlsx")],
+        )
         if chosen:
-            self.output_dir.set(chosen)
+            self.output_file.set(chosen)
 
     def _open_output(self) -> None:
-        target = Path(self.output_dir.get().strip() or str(default_output_dir()))
+        target = self._last_output or Path(
+            self.output_file.get().strip() or str(default_output_file()))
         if target.exists():
             open_in_explorer(target)
 
@@ -548,7 +556,7 @@ class App(_base_tk_class()):
         self.status_text.set(f"开始处理 {len(self.files)} 个 PDF…")
 
         files = list(self.files)
-        output = Path(self.output_dir.get().strip() or str(default_output_dir()))
+        output = Path(self.output_file.get().strip() or str(default_output_file()))
         self._worker = threading.Thread(target=self._run, args=(files, output), daemon=True)
         self._worker.start()
 
@@ -565,7 +573,8 @@ class App(_base_tk_class()):
         except Exception as exc:  # noqa: BLE001 - 交给 UI 报错，不静默
             self._events.put(("error", f"{type(exc).__name__}: {exc}"))
             return
-        self._events.put(("done", results, output))
+        saved = next((item.output for item in results if item.output), output)
+        self._events.put(("done", results, saved))
 
     def _set_status(self, iid: str, text: str, tag: str) -> None:
         if not self.tree.exists(iid):
@@ -633,6 +642,7 @@ class App(_base_tk_class()):
 
     def _on_done(self, results: List[Result], output: Path) -> None:
         self._set_running(False)
+        self._last_output = output
         ok = sum(1 for item in results if item.status == "ok")
         failed = len(results) - ok
         progress = self._last_progress
