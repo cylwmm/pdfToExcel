@@ -65,12 +65,29 @@ jobs:
           $sample = Resolve-Path "test/同版式_合成样例_虚构数据.pdf"
           $report = Join-Path $PWD "selftest-report.txt"
 
+          # --windowed 是 GUI 子系统程序：用 & 调用时 PowerShell 不等待，
+          # $LASTEXITCODE 也是空的。必须 Start-Process + 自己等，并带超时——
+          # -Wait 在这种程序上偶发不返回（进程树里还有 spawn 的子进程）。
+          function Invoke-WithTimeout {
+            param([string]$FilePath, [string[]]$Arguments, [int]$TimeoutSec)
+            $proc = Start-Process -FilePath $FilePath -ArgumentList $Arguments -PassThru
+            if (-not $proc.WaitForExit($TimeoutSec * 1000)) {
+              Write-Host ("超时 {0} 秒，强制结束 pid={1}" -f $TimeoutSec, $proc.Id)
+              Write-Host "--- 超时时的进程列表（定位谁没退出）---"
+              Get-CimInstance Win32_Process |
+                Where-Object { $_.Name -like "*生育津贴*" -or $_.Name -like "*python*" } |
+                Select-Object ProcessId, ParentProcessId, Name, CommandLine |
+                Format-Table -AutoSize | Out-String -Width 300 | Write-Host
+              try { $proc.Kill($true) } catch { }
+              throw "超时（$TimeoutSec 秒）：$FilePath $($Arguments -join ' ')"
+            }
+            return $proc
+          }
+
           Write-Host "=== 自检 ==="
-          # --windowed 打出来的是 GUI 子系统程序：用 & 调用时 PowerShell 不会等待，
-          # $LASTEXITCODE 也是空的。必须用 Start-Process -Wait 才能拿到退出码。
-          $p = Start-Process -FilePath $exe `
-                 -ArgumentList @("--selftest", $sample, "--report", $report) `
-                 -NoNewWindow -Wait -PassThru
+          $p = Invoke-WithTimeout -FilePath $exe `
+                 -Arguments @("--selftest", $sample, "--report", $report) `
+                 -TimeoutSec 180
           Write-Host "自检退出码：$($p.ExitCode)"
 
           if (Test-Path $report) {
@@ -85,35 +102,27 @@ jobs:
             throw "自检失败（退出码 $($p.ExitCode)）"
           }
 
-          Write-Host "=== 真实转换（首次运行会自动解包）==="
-          New-Item -ItemType Directory -Force -Path out | Out-Null
-          $sw = [Diagnostics.Stopwatch]::StartNew()
-          $c = Start-Process -FilePath $exe `
-                 -ArgumentList @($sample, "-o", (Join-Path $PWD "out")) `
-                 -NoNewWindow -Wait -PassThru
-          $sw.Stop()
-          $first = $sw.Elapsed.TotalSeconds
-          Write-Host ("首次（含解包）耗时：{0:N1} 秒  退出码：{1}" -f $first, $c.ExitCode)
-          if ($c.ExitCode -ne 0) { throw "转换失败，退出码 $($c.ExitCode)" }
+          # 用 Run-OneConversion 统一调用，每次都带硬超时：
+          # 万一某个环节卡住，CI 会明确报「超时」而不是一直挂着。
+          function Run-OneConversion {
+            param([string]$Label, [string]$OutDir, [int]$TimeoutSec = 300)
+            Write-Host "=== $Label ==="
+            New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
+            $sw = [Diagnostics.Stopwatch]::StartNew()
+            $proc = Invoke-WithTimeout -FilePath $exe `
+                      -Arguments @($sample, "-o", (Join-Path $OutDir "汇总.xlsx")) `
+                      -TimeoutSec $TimeoutSec
+            $sw.Stop()
+            $secs = $sw.Elapsed.TotalSeconds
+            Write-Host ("{0} 耗时：{1:N1} 秒  退出码：{2}" -f $Label, $secs, $proc.ExitCode)
+            if ($proc.ExitCode -ne 0) { throw "$Label 失败，退出码 $($proc.ExitCode)" }
+            return $secs
+          }
 
-          Write-Host "=== 二次转换（复用解包目录，应明显更快）==="
-          $sw2 = [Diagnostics.Stopwatch]::StartNew()
-          $c2 = Start-Process -FilePath $exe `
-                  -ArgumentList @($sample, "-o", (Join-Path $PWD "out")) `
-                  -NoNewWindow -Wait -PassThru
-          $sw2.Stop()
-          $second = $sw2.Elapsed.TotalSeconds
-          Write-Host ("二次耗时：{0:N1} 秒  退出码：{1}" -f $second, $c2.ExitCode)
-          if ($c2.ExitCode -ne 0) { throw "二次转换失败" }
+          $first = Run-OneConversion -Label "首次转换（含解包+预热）" -OutDir "out" -TimeoutSec 180
+          $second = Run-OneConversion -Label "二次转换（复用解包目录）" -OutDir "out" -TimeoutSec 180
 
-          Write-Host "=== 三次转换（确认稳定）==="
-          $sw3 = [Diagnostics.Stopwatch]::StartNew()
-          $null = Start-Process -FilePath $exe `
-                    -ArgumentList @($sample, "-o", (Join-Path $PWD "out")) `
-                    -NoNewWindow -Wait -PassThru
-          $sw3.Stop()
-          $third = $sw3.Elapsed.TotalSeconds
-          Write-Host ("三次耗时：{0:N1} 秒" -f $third)
+          $third = Run-OneConversion -Label "三次转换（确认稳定）" -OutDir "out" -TimeoutSec 180
 
           # ---- 性能报告 ----
           Write-Host ""

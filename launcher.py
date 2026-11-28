@@ -153,26 +153,41 @@ def _launch(target: Path) -> int:
     if not args and hasattr(os, "execv"):
         os.execv(str(target), [str(target)])  # 进程被替换，不会返回
         return 0
+
     import subprocess
 
-    return subprocess.call([str(target), *args])
+    # 命令行模式：等真实程序结束并透传退出码。
+    # 不用 subprocess.call：它无法处理「真实程序已退出、但它的 spawn 子进程
+    # 还占着管道」的情况，在某些 Windows 配置下会一直不返回。
+    proc = subprocess.Popen([str(target), *args])
+    return proc.wait()
+
+
+# 预热超时。它只是让首次使用更快，绝不能把主流程挂住：
+# 超时直接放弃，用户多等几秒而已。
+WARMUP_TIMEOUT = 60
 
 
 def _warm_up(target: Path) -> None:
-    """解包后立刻跑一次轻量初始化。
+    """解包后跑一次轻量初始化，把首次加载开销挪到安装阶段。
 
     全新目录里的可执行文件第一次被 exec 时，操作系统要做额外验证并建立页缓存
-    （实测 macOS 上这一步要 15~36 秒，第二次起 1.7 秒）。把这笔开销挪到
-    「首次安装」阶段，用户真正用时就是热的。
+    （实测 macOS 上首次 15~36 秒，之后 1.7 秒；Windows 上防病毒扫描也会介入）。
     """
     import subprocess
 
     try:
-        subprocess.run([str(target), "--warmup"], timeout=180,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    except Exception:  # noqa: BLE001 - 预热失败不影响主流程
-        pass
+        subprocess.run(
+            [str(target), "--warmup"],
+            timeout=WARMUP_TIMEOUT,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except subprocess.TimeoutExpired:
+        _say(f"预热超时（{WARMUP_TIMEOUT} 秒），跳过。首次运行会稍慢。")
+    except Exception as exc:  # noqa: BLE001 - 预热失败不影响主流程
+        _say(f"预热跳过：{type(exc).__name__}")
 
 
 def main() -> int:
