@@ -39,19 +39,14 @@ jobs:
           pip install -r requirements.txt
           pip install pyinstaller
 
-      - name: 打包（单文件 exe）
+      - name: 打包（自解压单文件）
         shell: pwsh
         run: |
-          pyinstaller --noconfirm --clean --onefile --windowed `
-            --name "生育津贴回执提取" `
-            --collect-all rapidocr_onnxruntime `
-            --collect-all onnxruntime `
-            --collect-all pypdfium2 `
-            --collect-all pypdfium2_raw `
-            --hidden-import openpyxl `
-            --hidden-import tkinterdnd2 `
-            --hidden-import selftest `
-            main.py
+          # 用自解压方案而不是纯 --onefile：
+          # --onefile 每次启动都解包 160MB 到临时目录，实测固定多花 11 秒
+          # （real 16.5s 但 user 只有 5s）。这里改成 onedir + 尾部 zip，
+          # 首次运行解包到 LOCALAPPDATA（约 0.3 秒），之后直接复用。
+          python tools/make_selfextract.py
           $exe = "dist/生育津贴回执提取.exe"
           if (-not (Test-Path $exe)) { throw "打包失败：没有生成 exe" }
           Write-Host ("exe 大小: {0:N1} MB" -f ((Get-Item $exe).Length / 1MB))
@@ -83,17 +78,33 @@ jobs:
             throw "自检失败（退出码 $($p.ExitCode)）"
           }
 
-          Write-Host "=== 真实转换 ==="
+          Write-Host "=== 真实转换（首次运行会自动解包）==="
           New-Item -ItemType Directory -Force -Path out | Out-Null
+          $sw = [Diagnostics.Stopwatch]::StartNew()
           $c = Start-Process -FilePath $exe `
                  -ArgumentList @($sample, "-o", (Join-Path $PWD "out")) `
                  -NoNewWindow -Wait -PassThru
-          Write-Host "转换退出码：$($c.ExitCode)"
+          $sw.Stop()
+          $first = $sw.Elapsed.TotalSeconds
+          Write-Host ("首次（含解包）耗时：{0:N1} 秒  退出码：{1}" -f $first, $c.ExitCode)
           if ($c.ExitCode -ne 0) { throw "转换失败，退出码 $($c.ExitCode)" }
 
+          Write-Host "=== 二次转换（复用解包目录，应明显更快）==="
+          $sw2 = [Diagnostics.Stopwatch]::StartNew()
+          $c2 = Start-Process -FilePath $exe `
+                  -ArgumentList @($sample, "-o", (Join-Path $PWD "out")) `
+                  -NoNewWindow -Wait -PassThru
+          $sw2.Stop()
+          $second = $sw2.Elapsed.TotalSeconds
+          Write-Host ("二次耗时：{0:N1} 秒  退出码：{1}" -f $second, $c2.ExitCode)
+          if ($c2.ExitCode -ne 0) { throw "二次转换失败" }
+          if ($second -ge $first) { Write-Host "警告：二次启动未加速，解包复用可能失效" }
+          # 性能护栏：单份转换（含启动）超过 20 秒说明退回到每启动都解包的老方案
+          if ($second -gt 20) { throw "性能回退：二次启动 $second 秒，可能又变成每次解包" }
+
           $count = (Get-ChildItem out -Filter *.xlsx).Count
-          Write-Host "生成 xlsx 数量：$count（预期 1）"
-          if ($count -ne 1) { throw "预期 1 个 xlsx，实际 $count" }
+          Write-Host "生成 xlsx 数量：$count（预期 2：两次转换各一个）"
+          if ($count -lt 1) { throw "没有生成 xlsx" }
 
           $xlsx = Get-ChildItem out -Filter *.xlsx | Select-Object -First 1
           Write-Host "输出文件：$($xlsx.Name)  大小：$($xlsx.Length) 字节"

@@ -1,0 +1,166 @@
+"""自解压启动器：单文件分发，但只在首次运行时解包。
+
+为什么不用 PyInstaller 的 --onefile：
+`--onefile` 每次启动都要把 160MB 运行时解包到新临时目录，实测固定多花
+11 秒纯等待（real 16.5s 但 user 只有 5s），且多进程子进程还会各解一次。
+
+这里改用 `--onedir` 打包真实程序，再把整个目录压进一个 zip 附在本启动器后面：
+- 首次运行：把 zip 解到 %LOCALAPPDATA%\\<app>\\<版本>\\（实测 ~0.3 秒）
+- 之后运行：直接复用已解包目录，只做版本校验
+- 分发给用户的仍然只有一个 exe
+
+打包流程见 tools/make_selfextract.py。
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import zipfile
+from pathlib import Path
+
+APP_NAME = "生育津贴回执提取"
+# 版本号变化时强制重新解包（升级后不会用到旧文件）
+APP_VERSION = "1.1.0"
+# 尾部结构（从后往前）：zip 负载 | PAYLOAD_MARKER | 8 字节长度 | PAYLOAD_TRAILER
+# 这样只需读文件末尾十几个字节就能定位负载，不必扫描整个 zip。
+PAYLOAD_MARKER = b"SEPAYLOAD_V1\x00"
+PAYLOAD_TRAILER = b"SEEND_V1"
+
+
+def _app_dir() -> Path:
+    """解包目标目录。Windows 用 LOCALAPPDATA，其他平台退回 HOME。"""
+    base = os.environ.get("LOCALAPPDATA")
+    if base:
+        root = Path(base)
+    else:
+        root = Path.home() / ".local" / "share"
+    return root / APP_NAME / APP_VERSION
+
+
+def _payload_path() -> Path:
+    return Path(sys.executable if getattr(sys, "frozen", False) else __file__)
+
+
+def _find_payload(exe: Path) -> tuple[int, int] | None:
+    """在 exe 末尾定位 zip 负载，返回 (起始偏移, 长度)。
+
+    尾部布局：… zip … | PAYLOAD_MARKER | 8 字节长度(小端) | PAYLOAD_TRAILER
+    """
+    try:
+        size = exe.stat().st_size
+    except OSError:
+        return None
+    footer_len = len(PAYLOAD_MARKER) + 8 + len(PAYLOAD_TRAILER)
+    if size < footer_len:
+        return None
+    with exe.open("rb") as fh:
+        fh.seek(size - footer_len)
+        footer = fh.read(footer_len)
+    if not footer.endswith(PAYLOAD_TRAILER):
+        return None
+    if not footer.startswith(PAYLOAD_MARKER):
+        return None
+    length = int.from_bytes(footer[len(PAYLOAD_MARKER):len(PAYLOAD_MARKER) + 8], "little")
+    start = size - footer_len - length
+    if start < 0:
+        return None
+    with exe.open("rb") as fh:
+        fh.seek(start)
+        if fh.read(4) != b"PK\x03\x04":
+            return None
+    return start, length
+
+
+def _extract(exe: Path, start: int, length: int, dest: Path) -> None:
+    """把负载解压到 dest。先解到临时目录再整体改名，避免中断留下半个目录。
+
+    zipfile 默认不恢复 Unix 权限位，可执行文件会丢掉 +x，
+    这里解压后统一补上可执行权限（Windows 上该操作是空转）。
+    """
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    staging = Path(tempfile.mkdtemp(prefix=f"{APP_NAME}_", dir=str(dest.parent)))
+    try:
+        with exe.open("rb") as fh:
+            fh.seek(start)
+            with zipfile.ZipFile(fh) as archive:
+                archive.extractall(staging)
+        if os.name != "nt":
+            for path in staging.rglob("*"):
+                if path.is_file():
+                    path.chmod(path.stat().st_mode | 0o755)
+        if dest.exists():
+            shutil.rmtree(dest, ignore_errors=True)
+        staging.rename(dest)
+    finally:
+        if staging.exists():
+            shutil.rmtree(staging, ignore_errors=True)
+
+
+def _find_target(dest: Path) -> Path | None:
+    """在解包目录里找真实程序。
+
+    Windows onedir: <dest>/<APP_NAME>.exe
+    macOS onedir:   <dest>/<APP_NAME>_app   （单个可执行文件，不是 .app 目录）
+    其他 onedir:    <dest>/<APP_NAME>
+    也兼容 macOS 的 .app bundle 形式。
+    """
+    candidates = [
+        dest / f"{APP_NAME}.exe",
+        dest / APP_NAME,
+        dest / f"{APP_NAME}_app.exe",
+        dest / f"{APP_NAME}_app",
+    ]
+    candidates.extend(sorted(dest.glob("*.app/Contents/MacOS/*")))
+    candidates.extend(sorted(dest.glob("*_app")))
+    for path in candidates:
+        if path.is_file() and os.access(path, os.X_OK):
+            return path
+    return None
+
+
+def _ready(dest: Path) -> bool:
+    return _find_target(dest) is not None
+
+
+def _launch(target: Path) -> int:
+    """启动解包后的真实程序。
+
+    - 双击启动（无参数）：用 os.execv 直接替换当前进程，不留父进程、不等待
+    - 命令行调用（带参数）：等待真实程序结束并透传退出码，便于脚本/CI 判断
+    """
+    args = sys.argv[1:]
+    if not args and hasattr(os, "execv"):
+        os.execv(str(target), [str(target)])  # 进程被替换，不会返回
+        return 0
+    return subprocess.call([str(target), *args])
+
+
+def main() -> int:
+    exe = _payload_path()
+    dest = _app_dir()
+
+    if not _ready(dest):
+        found = _find_payload(exe)
+        if found is None:
+            print("启动器内部缺少压缩包，请重新下载程序。", file=sys.stderr)
+            return 1
+        start, length = found
+        try:
+            _extract(exe, start, length, dest)
+        except Exception as exc:  # noqa: BLE001
+            print(f"解包失败：{exc}", file=sys.stderr)
+            return 1
+
+    target = _find_target(dest)
+    if target is None:
+        print(f"解包后找不到程序：{dest}", file=sys.stderr)
+        return 1
+    return _launch(target)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

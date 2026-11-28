@@ -26,7 +26,18 @@ MIN_TEXT_LAYER_CHARS = 40
 # 单个 OCR 引擎内部的算子线程数。批量时靠多进程并发摊开，单实例留 2 最划算
 # （实测：进程 8 + intra 2 ≈ 590ms/份，进程 12 + intra 1 ≈ 542ms/份，
 #   后者更快但更吃核；intra 2 在核数少的机器上退化更平滑）。
+# 单个 OCR 引擎内部的算子线程数。
+# 批量时靠多进程并发摊开，单实例留少量线程即可；但只处理一两个文件时，
+# 进程数远小于核数，此时必须让单个实例吃满多核，否则浪费 CPU。
+# 实测单份扫描件（A4@180dpi）：1 线程 3.3s / 2 线程 2.2s / 4 线程 1.7s / 8 线程 1.3s。
 OCR_INTRA_THREADS = 2
+_ocr_intra_threads = OCR_INTRA_THREADS
+
+
+def set_ocr_parallelism(intra_threads: int) -> None:
+    """按批大小调整单引擎线程数（须在创建引擎之前调用）。"""
+    global _ocr_intra_threads
+    _ocr_intra_threads = max(1, int(intra_threads))
 
 # 基础信息字段：(Excel 中的字段名, 可匹配的标签写法；均为去标点归一化后的形式)
 BASIC_FIELDS: Sequence[Tuple[str, Tuple[str, ...]]] = (
@@ -172,7 +183,7 @@ def _get_ocr_engine():
     if engine is None:
         from rapidocr_onnxruntime import RapidOCR
 
-        engine = RapidOCR(intra_op_num_threads=OCR_INTRA_THREADS, inter_op_num_threads=1)
+        engine = RapidOCR(intra_op_num_threads=_ocr_intra_threads, inter_op_num_threads=1)
         _engine_local.engine = engine
     return engine
 

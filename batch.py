@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, List, Optional, Sequence, Tuple
 
+import extractor
 from extractor import PdfFieldError, extract_fields, has_text_layer
 
 # OCR 是 CPU 密集的。每份扫描件约 3 秒单核算力，只能靠多进程摊开：
@@ -74,12 +75,17 @@ def unique_output_path(path: Path) -> Path:
         index += 1
 
 
-def _convert_one(pdf: str, output_dir: str, prefer_text: bool) -> Tuple:
+def _convert_one(pdf: str, output_dir: str, prefer_text: bool,
+                 intra_threads: int = 0) -> Tuple:
     """子进程内执行：提取字段并写出 Excel。异常收成结果，不抛出。
 
-    返回值必须是可 pickle 的简单结构（Path 可以）。
+    `intra_threads` 由父进程按「总核数 / 并发进程数」算好传进来，
+    避免每个子进程各自猜导致 CPU 争抢。
     """
     from excel_writer import build_workbook
+
+    if intra_threads > 0:
+        extractor.set_ocr_parallelism(intra_threads)
 
     path = Path(pdf)
     try:
@@ -105,10 +111,11 @@ def _to_result(raw: Tuple) -> Result:
                   Path(output) if output else None, filled, total)
 
 
-def _safe_convert(pdf: str, output_dir: str, prefer_text: bool) -> Result:
+def _safe_convert(pdf: str, output_dir: str, prefer_text: bool,
+                  intra: int = 0) -> Result:
     """调用 _convert_one 并兜住一切异常，保证单份失败不影响整批。"""
     try:
-        return _to_result(_convert_one(pdf, output_dir, prefer_text))
+        return _to_result(_convert_one(pdf, output_dir, prefer_text, intra))
     except Exception as exc:  # noqa: BLE001 - 任何单份异常都不能中断整批
         return Result(Path(pdf), "failed", f"处理异常：{type(exc).__name__}: {exc}")
 
@@ -167,19 +174,25 @@ def convert_many(
 
     remaining = len(scan_paths)
     processes = min(max(1, workers), remaining) if remaining else 0
+    # 单引擎线程数 = 总核数 / 并发进程数：既不让小批量浪费核，
+    # 也不让大批量时多个进程抢同一批核（实测抢核会让单件从 550ms 涨到 1400ms）。
+    cores = os.cpu_count() or 4
+    intra = max(1, cores // max(1, processes)) if processes else max(1, cores - 1)
+    extractor.set_ocr_parallelism(intra)
     if processes > 1 and use_processes:
-        unprocessed = _run_pool(scan_paths, str(output_dir), processes, emit, report, cancel)
+        unprocessed = _run_pool(scan_paths, str(output_dir), processes, emit, report,
+                                cancel, intra)
         # 进程池不可用（打包成 exe、或子进程崩溃）时，剩下的退回本进程串行处理。
         for pdf in unprocessed:
             if cancel is not None and cancel.is_set():
                 break
-            emit(_safe_convert(pdf, str(output_dir), False))
+            emit(_safe_convert(pdf, str(output_dir), False, intra))
             report(Path(pdf).name)
     else:
         for pdf in scan_paths:
             if cancel is not None and cancel.is_set():
                 break
-            emit(_safe_convert(pdf, str(output_dir), False))
+            emit(_safe_convert(pdf, str(output_dir), False, intra))
             report(Path(pdf).name)
 
     report("完成")
@@ -193,6 +206,7 @@ def _run_pool(
     emit: Callable[[Result], None],
     report: Callable[[str], None],
     cancel: Optional[threading.Event],
+    intra: int = 0,
 ) -> List[str]:
     """用进程池处理，返回**没有拿到结果**的路径（由调用方串行补齐）。
 
@@ -217,7 +231,7 @@ def _run_pool(
             window = processes * 2
             while queue and len(pending) < window:
                 pdf = queue.pop(0)
-                pending[pool.submit(_convert_one, pdf, output_dir, False)] = pdf
+                pending[pool.submit(_convert_one, pdf, output_dir, False, intra)] = pdf
 
             while pending:
                 done, _ = wait(list(pending), return_when=FIRST_COMPLETED, timeout=0.5)
@@ -231,7 +245,7 @@ def _run_pool(
                     deliver(pdf, future.result())  # 池级故障由外层兜住
                     if queue:
                         nxt = queue.pop(0)
-                        pending[pool.submit(_convert_one, nxt, output_dir, False)] = nxt
+                        pending[pool.submit(_convert_one, nxt, output_dir, False, intra)] = nxt
     except Exception as exc:  # noqa: BLE001
         # 进程池整体不可用：环境限制（Windows 打包场景）、子进程崩溃、pickle 失败等。
         # 已交付的不重做，其余（含"已 pop 但没交付"的那个）交给串行兜底。
