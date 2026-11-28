@@ -23,6 +23,8 @@ from batch import DEFAULT_WORKERS, Progress, Result, convert_many
 APP_TITLE = "生育津贴回执 PDF → Excel"
 APP_SUBTITLE = "拖入 PDF，每份生成一个同名 Excel，自动识别首页字段"
 PAD = 14
+# 文件列表最小高度：窗口很矮时列表压到这个高度，其余内容靠整页滚动查看
+LIST_MIN_HEIGHT = 120
 
 # 配色
 BG = "#FFFFFF"
@@ -106,8 +108,9 @@ class App(_base_tk_class()):
         _enable_dpi_awareness()
         super().__init__()
         self.title(APP_TITLE)
-        self.geometry("1000x720")
-        self.minsize(880, 640)
+        self.geometry("1000x760")
+        # 允许窗口缩到很小；内容放不下时用滚动条查看，而不是把按钮挤出屏幕
+        self.minsize(520, 360)
         self.configure(bg=BG)
 
         self.files: List[Path] = []
@@ -122,6 +125,8 @@ class App(_base_tk_class()):
         self._last_progress: Optional[Progress] = None
         self._drop_ready = False
         self._alive = True
+        self._list_height = LIST_MIN_HEIGHT
+        self._sync_pending = False
 
         self._configure_styles()
         self._build_widgets()
@@ -167,8 +172,25 @@ class App(_base_tk_class()):
 
     # ------------------------------------------------------------------ 布局
     def _build_widgets(self) -> None:
-        outer = ttk.Frame(self, padding=(PAD, PAD, PAD, PAD))
-        outer.pack(fill="both", expand=True)
+        # 窗口很矮时，底部按钮会被挤出可视区。用一个可滚动的容器包住全部内容：
+        # 高度够时滚动条自动隐藏、表现和普通布局一样；不够时可滚动（含鼠标滚轮）。
+        self.viewport = tk.Canvas(self, bg=BG, highlightthickness=0, bd=0)
+        self.vscroll = ttk.Scrollbar(self, orient="vertical", command=self.viewport.yview)
+        self.viewport.configure(yscrollcommand=self._on_scroll)
+
+        self.viewport.pack(side="left", fill="both", expand=True)
+        self.vscroll.pack(side="right", fill="y")
+
+        outer = self.outer = ttk.Frame(self.viewport, padding=(PAD, PAD, PAD, PAD))
+        self._content_window = self.viewport.create_window(
+            (0, 0), window=outer, anchor="nw", tags=("content",)
+        )
+        outer.bind(
+            "<Configure>",
+            lambda _event: self.viewport.configure(scrollregion=self.viewport.bbox("all")),
+        )
+        self.viewport.bind("<Configure>", self._on_viewport_resize)
+        self._bind_wheel()
 
         header = ttk.Frame(outer)
         header.pack(fill="x")
@@ -200,8 +222,11 @@ class App(_base_tk_class()):
         self.count_label.pack(side="right")
 
         # ---- 文件列表 ----
-        list_card = tk.Frame(outer, bg=BORDER, bd=0)
-        list_card.pack(fill="both", expand=True, pady=(0, PAD))
+        self.list_card = list_card = tk.Frame(outer, bg=BORDER, bd=0)
+        # 不用 expand：高度由 _sync_layout 统一分配，避免与窗口高度互相牵制
+        list_card.pack(fill="x", pady=(0, PAD))
+        list_card.configure(height=LIST_MIN_HEIGHT)
+        list_card.pack_propagate(False)
         inner = tk.Frame(list_card, bg=BG)
         inner.pack(fill="both", expand=True, padx=1, pady=1)
         self.tree = ttk.Treeview(inner, columns=("no", "name", "size", "status"),
@@ -262,6 +287,75 @@ class App(_base_tk_class()):
         self.open_button = ttk.Button(actions, text="打开输出文件夹", command=self._open_output,
                                       state="disabled")
         self.open_button.pack(side="left", padx=(8, 0))
+
+    # ------------------------------------------------------------ 滚动容器
+    def _on_scroll(self, first: str, last: str) -> None:
+        """内容超出视口时才显示滚动条；够高时隐藏，观感与普通布局一致。"""
+        if not hasattr(self, "vscroll"):
+            return
+        self.vscroll.set(first, last)
+        overflow = not (float(first) <= 0.0 and float(last) >= 1.0)
+        if overflow and not self.vscroll.winfo_ismapped():
+            self.vscroll.pack(side="right", fill="y")
+        elif not overflow and self.vscroll.winfo_ismapped():
+            self.vscroll.pack_forget()
+            self.viewport.yview_moveto(0.0)
+
+    def _on_viewport_resize(self, event) -> None:
+        self.viewport.itemconfigure(self._content_window, width=event.width)
+        self._schedule_sync()
+
+    def _schedule_sync(self) -> None:
+        """合并多次 <Configure>，避免列表高度改动又触发新的 <Configure> 造成抖动。"""
+        if self._sync_pending or not hasattr(self, "list_card"):
+            return  # 控件还没建好（启动阶段的 <Configure>）
+        self._sync_pending = True
+        self.after_idle(self._sync_layout)
+
+    def _sync_layout(self) -> None:
+        """窗口够高就让列表吃掉多余空间；不够高则列表压到最小，整页可滚动。"""
+        self._sync_pending = False
+        if not self._alive:
+            return
+        viewport_height = self.viewport.winfo_height()
+        fixed = self._fixed_height()
+        height = max(LIST_MIN_HEIGHT, viewport_height - fixed)
+        if height != self._list_height:
+            self._list_height = height
+            self.list_card.configure(height=height)
+            # 列表高度变了，内容总高随之变化，需要再同步一次 scrollregion
+            self.after_idle(lambda: self.viewport.configure(
+                scrollregion=self.viewport.bbox("all")))
+        else:
+            self.viewport.configure(scrollregion=self.viewport.bbox("all"))
+
+    def _fixed_height(self) -> int:
+        """除列表外所有内容的高度，用 outer 的请求高度减去列表高度得出。
+
+        直接累加子控件会漏掉/重复计算 padding 与 pady，用整体减去列表更可靠。
+        """
+        return max(0, self.outer.winfo_reqheight() - self.list_card.winfo_reqheight())
+
+    def _bind_wheel(self) -> None:
+        """鼠标滚轮 / 触控板滚动。Windows 的 delta 是 ±120 的倍数，macOS 是小数。"""
+        for widget in (self.viewport, self.outer):
+            widget.bind("<MouseWheel>", self._on_wheel)
+            widget.bind("<Button-4>", lambda _e: self._scroll_by(-3))
+            widget.bind("<Button-5>", lambda _e: self._scroll_by(3))
+
+    def _on_wheel(self, event) -> None:
+        if not self.vscroll.winfo_ismapped():
+            return  # 没有溢出，不拦截滚轮
+        delta = event.delta
+        if abs(delta) >= 120:  # Windows
+            steps = -int(delta / 120) * 3
+        else:                   # macOS
+            steps = -3 if delta > 0 else 3
+        self._scroll_by(steps)
+
+    def _scroll_by(self, units: int) -> None:
+        if self.vscroll.winfo_ismapped():
+            self.viewport.yview_scroll(units, "units")
 
     # ------------------------------------------------------------ 拖放区绘制
     def _draw_drop_zone(self) -> None:
