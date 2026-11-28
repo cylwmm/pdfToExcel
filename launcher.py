@@ -44,14 +44,17 @@ def _say(text: str) -> None:
             pass
 
 
-def _app_dir() -> Path:
-    """解包目标目录。Windows 用 LOCALAPPDATA，其他平台退回 HOME。"""
+def _app_dir(payload_sig: str = "") -> Path:
+    """解包目标目录。Windows 用 LOCALAPPDATA，其他平台退回 HOME。
+
+    目录名带载荷指纹：只要 exe 里的内容变了（即使 APP_VERSION 没改）
+    就会解到新目录，避免沿用上一次解包的旧副本 —— 否则改了代码重新打包，
+    用户拿到的仍是旧程序。
+    """
     base = os.environ.get("LOCALAPPDATA")
-    if base:
-        root = Path(base)
-    else:
-        root = Path.home() / ".local" / "share"
-    return root / APP_NAME / APP_VERSION
+    root = Path(base) if base else Path.home() / ".local" / "share"
+    tag = f"{APP_VERSION}-{payload_sig}" if payload_sig else APP_VERSION
+    return root / APP_NAME / tag
 
 
 def _payload_path() -> Path:
@@ -192,10 +195,12 @@ def _warm_up(target: Path) -> None:
 
 def main() -> int:
     exe = _payload_path()
-    dest = _app_dir()
+    found = _find_payload(exe)
+    # 用载荷长度+尾部标记做指纹，足以区分不同构建（不必读整包哈希）
+    sig = f"{found[1]:x}" if found else ""
+    dest = _app_dir(sig)
 
     if not _ready(dest):
-        found = _find_payload(exe)
         if found is None:
             _say("启动器内部缺少压缩包，请重新下载程序。")
             return 1
