@@ -30,3 +30,6 @@ pdf/
 
 # 构建出来的 exe（119MB，不进仓库；通过 GitHub Release 或 Actions 产物分发）
 release/
+
+# 测试用的中间打包产物
+dist_of/
