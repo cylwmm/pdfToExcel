@@ -286,7 +286,7 @@ class App(_base_tk_class()):
         self.cancel_button = ttk.Button(actions, text="取消", command=self._cancel_run,
                                         state="disabled")
         self.cancel_button.pack(side="left", padx=(8, 0))
-        self.open_button = ttk.Button(actions, text="打开输出文件夹", command=self._open_output,
+        self.open_button = ttk.Button(actions, text="打开输出 Excel", command=self._open_output,
                                       state="disabled")
         self.open_button.pack(side="left", padx=(8, 0))
 
