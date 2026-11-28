@@ -546,9 +546,36 @@ class App(_base_tk_class()):
         self.status_text.set(f"开始处理 {len(self.files)} 个 PDF…")
 
         files = list(self.files)
-        output = Path(self.output_file.get().strip() or str(default_output_file()))
+        # 相对路径要基于确定的目录解析：双击启动时 cwd 不确定，
+        # 直接用 Path("out/汇总.xlsx") 可能落到意料之外的位置。
+        # 这里统一解析成绝对路径，并把结果显示在输入框里，用户能一眼看到写到哪。
+        output = self._resolve_output()
+        self.output_file.set(str(output))
         self._worker = threading.Thread(target=self._run, args=(files, output), daemon=True)
         self._worker.start()
+
+    def _resolve_output(self) -> Path:
+        """把输入框里的路径解析成绝对路径。
+
+        - 空 → 桌面默认文件
+        - 相对路径 → 相对于桌面（用户直觉上最容易找到的位置）
+        - 绝对路径 → 原样（补上 .xlsx 后缀）
+        - 指向已存在的目录 → 目录下用默认文件名
+        """
+        raw = self.output_file.get().strip()
+        path = Path(raw).expanduser() if raw else default_output_file()
+
+        # 先判断"是否已存在的目录"：要在补后缀之前判断，
+        # 否则 /tmp 会被当成 tmp.xlsx
+        if path.is_dir():
+            return (path / default_output_file().name).resolve()
+
+        if not path.is_absolute():
+            path = Path.home() / "Desktop" / path
+
+        if path.suffix.lower() != ".xlsx":
+            path = path.with_name(path.name + ".xlsx")
+        return path.resolve()
 
     def _run(self, files: List[Path], output: Path) -> None:
         try:
